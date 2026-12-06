@@ -620,7 +620,8 @@ public class MainActivity extends AppCompatActivity {
         if (isFinishing() || isDestroyed()) return;
 
         if (response.clearConversation) conversation.clear();
-        conversation.add(response.isError ? Message.Role.ERROR : Message.Role.ASSISTANT, response.text);
+        Message added = conversation.add(response.isError ? Message.Role.ERROR : Message.Role.ASSISTANT, response.text);
+        if (response.sensitive) added.setSensitive(true);
 
         if (response.isError) {
             errorStreak++;
@@ -641,7 +642,8 @@ public class MainActivity extends AppCompatActivity {
         @Override
         public void onMoneyResponse(AssistantResponse response) {
             if (isFinishing() || isDestroyed()) return;
-            conversation.add(response.isError ? Message.Role.ERROR : Message.Role.ASSISTANT, response.text);
+            Message added = conversation.add(response.isError ? Message.Role.ERROR : Message.Role.ASSISTANT, response.text);
+            if (response.sensitive) added.setSensitive(true);
             String spoken = response.spokenText != null ? response.spokenText : response.text;
             // Transaction updates are important: speak them even though the dialer is in front.
             if (settings.isVoiceEnabled() && speech.isAvailable()) {

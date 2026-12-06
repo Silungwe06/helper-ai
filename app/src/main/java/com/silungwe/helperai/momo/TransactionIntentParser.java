@@ -210,6 +210,20 @@ public final class TransactionIntentParser {
         return t.matches("^(no|nope|nah|wrong|incorrect|negative|not)\\b.*");
     }
 
+    private static final Pattern BALANCE = Pattern.compile(
+            "\\b(check|show|get|tell me|what is|what's|whats|how much is)\\b.*\\bbalance\\b"
+                    + "|\\bmy (airtel |mtn |zamtel )?(money |momo |mobile money |wallet )?balance\\b"
+                    + "|\\b(airtel|mtn|zamtel)( money| momo)? balance\\b"
+                    + "|\\bhow much (money )?(do i have|is left|have i got)\\b");
+
+    /** "check my balance", "what is my Airtel Money balance", "how much money do I have". */
+    public static boolean isBalanceRequest(String raw) {
+        if (raw == null) return false;
+        String t = raw.toLowerCase(Locale.ROOT).replace('\u2019', '\'');
+        if (t.matches(".*\\b(send|pay|transfer)\\b.*")) return false;
+        return BALANCE.matcher(t).find();
+    }
+
     public static boolean isCancel(String raw) {
         String t = lower(raw);
         return t.matches(".*\\b(cancel|abort|never mind|nevermind|forget it|stop)\\b.*")

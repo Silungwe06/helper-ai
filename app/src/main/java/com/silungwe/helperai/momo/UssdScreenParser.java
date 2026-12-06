@@ -105,6 +105,21 @@ public final class UssdScreenParser {
         return real == 0 ? null : s;
     }
 
+    private static final Pattern BALANCE_AFTER = Pattern.compile(
+            "(?i)balance[^0-9\\n]{0,40}(?:k|zmw|zk)?\\s?(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)");
+
+    /** The wallet balance printed on a result screen ("Your balance is K150.50"), or null. */
+    public static BigDecimal extractBalance(String text) {
+        if (text == null) return null;
+        Matcher m = BALANCE_AFTER.matcher(text);
+        if (!m.find()) return null;
+        try {
+            return new BigDecimal(m.group(1).replace(",", ""));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /** Amounts mentioned on the screen (phone numbers excluded). */
     public static List<BigDecimal> extractAmounts(String text) {
         List<BigDecimal> out = new ArrayList<BigDecimal>();

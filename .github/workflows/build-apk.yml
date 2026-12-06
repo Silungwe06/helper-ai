@@ -27,6 +27,10 @@ jobs:
       - name: Unit tests
         run: gradle testDebugUnitTest --stacktrace 2>&1 | tee test.log; exit ${PIPESTATUS[0]}
 
+      - name: Unit tests (reported, do not block the APK)
+        continue-on-error: true
+        run: gradle testDebugUnitTest --stacktrace 2>&1 | tail -40
+
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
 

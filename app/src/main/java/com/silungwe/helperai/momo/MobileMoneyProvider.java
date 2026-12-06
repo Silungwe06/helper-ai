@@ -16,6 +16,14 @@ public interface MobileMoneyProvider {
     /** True when the menu path depends on the recipient's network (Airtel: own vs other networks). */
     boolean needsRecipientNetwork();
 
+    /** True when this module can walk to the balance PIN prompt. */
+    default boolean supportsBalance() { return false; }
+
+    /** Next action for the balance check. At the PIN prompt it returns HALT: the user types the PIN. */
+    default UssdAction decideBalance(FlowContext ctx, UssdScreen screen) {
+        return UssdAction.fail("Balance check isn't built for this network yet.");
+    }
+
     /** Decides the next action for {@code screen}, advancing {@code ctx}. Never sees the PIN. */
     UssdAction decide(FlowContext ctx, UssdScreen screen);
 }

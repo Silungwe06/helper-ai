@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 
 /** Mutable progress of one USSD run, owned by the manager and advanced by the provider module. */
 public final class FlowContext {
-    public enum Phase { START, SEND_TARGET, NETWORK_PICK, RECIPIENT_ENTRY, NUMBER, AMOUNT, VERIFY }
+    public enum Phase { START, SEND_TARGET, NETWORK_PICK, RECIPIENT_ENTRY, NUMBER, AMOUNT, VERIFY, BAL_MENU, BAL_PIN }
 
     public final String recipientNumber;
     public final BigDecimal amount;

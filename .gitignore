@@ -9,3 +9,4 @@ captures/
 *.aab
 *.jks
 *.keystore
+!app/helper-ai-stable.keystore

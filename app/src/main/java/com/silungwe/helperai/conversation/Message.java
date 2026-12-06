@@ -8,6 +8,7 @@ public final class Message {
     private final long timestamp;
     private String text;
     private String modelLabel = "";
+    private boolean sensitive;
 
     public Message(Role role, String text) {
         this.role = role;
@@ -19,6 +20,10 @@ public final class Message {
     public String getText() { return text; }
     public void setText(String text) { this.text = text; }
     public long getTimestamp() { return timestamp; }
+
+    /** Sensitive messages (e.g. a wallet balance) are shown but never sent to the AI or saved to memory. */
+    public boolean isSensitive() { return sensitive; }
+    public void setSensitive(boolean sensitive) { this.sensitive = sensitive; }
 
     /** Which model answered, e.g. "Groq · llama-3.1-8b-instant". Empty for local answers. */
     public String getModelLabel() { return modelLabel; }

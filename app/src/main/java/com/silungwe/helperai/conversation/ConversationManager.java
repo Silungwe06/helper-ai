@@ -51,7 +51,7 @@ public class ConversationManager {
         List<Message> result = new ArrayList<>();
         for (int i = messages.size() - 1; i >= 0 && result.size() < maxMessages; i--) {
             Message m = messages.get(i);
-            if (m.getRole() != Message.Role.ERROR && !m.getText().trim().isEmpty()) result.add(0, m);
+            if (m.getRole() != Message.Role.ERROR && !m.isSensitive() && !m.getText().trim().isEmpty()) result.add(0, m);
         }
         return result;
     }

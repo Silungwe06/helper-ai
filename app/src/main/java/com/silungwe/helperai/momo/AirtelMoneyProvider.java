@@ -74,6 +74,40 @@ public final class AirtelMoneyProvider implements MobileMoneyProvider {
         }
     }
 
+    // ------------------------------------------------------------------ balance
+    // Reference path (from screenshots): main menu "Account/PIN" -> "Check Balance" -> "Please Enter PIN".
+
+    @Override public boolean supportsBalance() { return true; }
+
+    @Override
+    public UssdAction decideBalance(FlowContext ctx, UssdScreen s) {
+        if (s.kind == UssdScreen.Kind.PIN_PROMPT) {
+            if (ctx.phase == FlowContext.Phase.BAL_PIN) return UssdAction.halt();
+            return UssdAction.fail("Airtel asked for a PIN earlier than expected, so I stopped. "
+                    + "Do not enter your PIN on that screen.");
+        }
+        if (s.kind == UssdScreen.Kind.ERROR) {
+            return UssdAction.fail("Airtel replied with a problem: " + shorten(s.text));
+        }
+        switch (ctx.phase) {
+            case START: {
+                UssdScreen.Option o = s.find("account");
+                if (o == null) return unexpected("the Airtel main menu didn't show Account/PIN", s);
+                ctx.phase = FlowContext.Phase.BAL_MENU;
+                return UssdAction.send(String.valueOf(o.number), UssdAction.Step.MENU);
+            }
+            case BAL_MENU: {
+                UssdScreen.Option o = s.find("check", "balance");
+                if (o == null) o = s.find("balance");
+                if (o == null) return unexpected("the Account menu didn't show Check Balance", s);
+                ctx.phase = FlowContext.Phase.BAL_PIN;
+                return UssdAction.send(String.valueOf(o.number), UssdAction.Step.MENU);
+            }
+            default:
+                return unexpected("expected the PIN prompt after Check Balance", s);
+        }
+    }
+
     private static UssdAction typeNumber(FlowContext ctx) {
         if (ctx.numberTyped) return UssdAction.fail("The number prompt appeared twice. I did not retype it.");
         ctx.numberTyped = true;

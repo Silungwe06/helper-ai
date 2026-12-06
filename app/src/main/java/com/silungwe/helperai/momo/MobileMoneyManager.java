@@ -40,7 +40,7 @@ public final class MobileMoneyManager {
     private enum Stage {
         NONE, AWAIT_RECIPIENT, AWAIT_CONTACT_PERMISSION, AWAIT_CONTACT_CHOICE, AWAIT_NUMBER_CHOICE,
         AWAIT_PHONE_PERMISSION, AWAIT_SENDER_SIM, AWAIT_RECIPIENT_NETWORK, AWAIT_AMOUNT,
-        AWAIT_ACCESSIBILITY, USSD_RUNNING, AWAIT_FINAL
+        AWAIT_ACCESSIBILITY, USSD_RUNNING, AWAIT_FINAL, AWAIT_BALANCE
     }
 
     private static final long FIRST_SCREEN_TIMEOUT_MS = 45000;
@@ -80,6 +80,8 @@ public final class MobileMoneyManager {
     private List<ContactResolver.Candidate> choices = new ArrayList<ContactResolver.Candidate>();
     private String carry = "";
     private int verifyWaits;
+    /** True while a balance check (not a payment) is running. */
+    private boolean balanceMode;
 
     private final Runnable ussdTimeout = new Runnable() {
         @Override
@@ -95,6 +97,10 @@ public final class MobileMoneyManager {
     private final Runnable finalTimeout = new Runnable() {
         @Override
         public void run() {
+            if (stage == Stage.AWAIT_BALANCE) {
+                end(State.CANCELLED, "I didn't see your balance on the screen. It may arrive by SMS.", false, false);
+                return;
+            }
             if (stage != Stage.AWAIT_FINAL) return;
             end(State.CANCELLED, "I can't see the result of the payment. Check your SMS or balance "
                     + "before sending again, so you don't pay twice.", false, false);
@@ -116,7 +122,9 @@ public final class MobileMoneyManager {
 
     // ------------------------------------------------------------------ service-facing API
 
-    public boolean isUssdSessionActive() { return stage == Stage.USSD_RUNNING && session.isActive(); }
+    public boolean isUssdSessionActive() {
+        return (stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_BALANCE) && session.isActive();
+    }
     public boolean isUssdHalted() { return session.isHalted(); }
     public void noteIgnoredPackage(String pkg) { session.noteIgnoredPackage(pkg); }
 
@@ -141,6 +149,8 @@ public final class MobileMoneyManager {
         if (lower.contains("ussd") && lower.contains("log")) {
             return AssistantResponse.reply(session.dump());
         }
+
+        if (stage == Stage.NONE && TransactionIntentParser.isBalanceRequest(raw)) return startBalance(raw);
 
         if (stage != Stage.NONE) {
             if (TransactionIntentParser.isCancel(raw)) return cancelByUser();
@@ -173,11 +183,12 @@ public final class MobileMoneyManager {
     }
 
     private boolean isCollecting() {
-        return stage != Stage.NONE && stage != Stage.USSD_RUNNING && stage != Stage.AWAIT_FINAL;
+        return stage != Stage.NONE && stage != Stage.USSD_RUNNING && stage != Stage.AWAIT_FINAL
+                && stage != Stage.AWAIT_BALANCE;
     }
 
     private AssistantResponse startTransaction(TransactionIntent ti) {
-        if (stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_FINAL) {
+        if (stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_FINAL || stage == Stage.AWAIT_BALANCE) {
             return say("A transaction is already in progress. Say cancel first if you want to stop it.");
         }
         resetTxn();
@@ -198,6 +209,7 @@ public final class MobileMoneyManager {
         senderPref = MobileNetwork.UNKNOWN; sim = null; provider = null; flow = null;
         choices = new ArrayList<ContactResolver.Candidate>(); carry = ""; verifyWaits = 0;
         stage = Stage.NONE;
+        balanceMode = false;
     }
 
     // ------------------------------------------------------------------ dialogue
@@ -275,6 +287,9 @@ public final class MobileMoneyManager {
                 }
                 return null;
             }
+            case AWAIT_BALANCE:
+                return say("Enter your PIN yourself on the " + provider.network().shortName
+                        + " screen. I'll read out your balance when it appears, or say cancel.");
             case USSD_RUNNING:
                 return say("I'm working on the " + (provider == null ? "provider" : provider.network().serviceName)
                         + " screen. Say cancel to stop.");
@@ -336,6 +351,7 @@ public final class MobileMoneyManager {
 
     /** Moves forward through IDENTIFY -> NETWORK -> AMOUNT -> USSD, asking for whatever is missing. */
     private AssistantResponse advance() {
+        if (balanceMode) return advanceBalance();
         // IDENTIFYING_RECIPIENT
         if (number == null) {
             if (spokenName == null) {
@@ -473,7 +489,7 @@ public final class MobileMoneyManager {
             }
         }
 
-        if (provider.needsRecipientNetwork() && !recipientNetwork.isKnown()) {
+        if (!balanceMode && provider.needsRecipientNetwork() && !recipientNetwork.isKnown()) {
             if (!hintAsked) {
                 recipientHint = PhoneNumbers.prefixHint(number);
                 hintAsked = true;
@@ -490,16 +506,106 @@ public final class MobileMoneyManager {
         return null;
     }
 
-    private AssistantResponse startUssd() {
-        if (!UssdAutomationService.isEnabled(app)) {
-            stage = Stage.AWAIT_ACCESSIBILITY;
-            Intent settings = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            return AssistantResponse.launch(carry + "To prepare the transaction I need the Helper AI USSD "
-                    + "service switched on in Accessibility settings. I'll open them now. Find Helper AI, "
-                    + "turn it on, then come back. If it is greyed out on Android 13, open App info for "
-                    + "Helper AI, tap the three dots, and choose Allow restricted settings first.", settings);
+    private AssistantResponse accessibilityPrompt() {
+        stage = Stage.AWAIT_ACCESSIBILITY;
+        Intent settings = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        String text = carry + "I need the Helper AI USSD service switched on in Accessibility settings. "
+                + "I'll open them now. Find Helper AI, turn it on, then come back. If it is greyed out on "
+                + "Android 13, open App info for Helper AI, tap the three dots, and choose Allow restricted settings first.";
+        carry = "";
+        return AssistantResponse.launch(text, settings);
+    }
+
+    // ------------------------------------------------------------------ balance check
+
+    private AssistantResponse startBalance(String raw) {
+        resetTxn();
+        balanceMode = true;
+        senderPref = MobileNetwork.fromText(raw);
+        state.reset();
+        return advanceBalance();
+    }
+
+    private AssistantResponse advanceBalance() {
+        AssistantResponse n = resolveNetworks();
+        if (n != null) return n;
+        if (!provider.supportsBalance()) {
+            String msg = provider.network().serviceName + " balance check isn't built yet.";
+            end(State.FAILED, msg, true, false);
+            return AssistantResponse.error(msg);
         }
+        if (!UssdAutomationService.isEnabled(app)) return accessibilityPrompt();
+        Intent call = buildCallIntent();
+        if (call == null) {
+            String msg = "I couldn't tell which SIM to dial on. Set the " + provider.network().shortName
+                    + " SIM as your default for calls and try again.";
+            end(State.FAILED, msg, true, false);
+            return AssistantResponse.error(msg);
+        }
+        flow = new FlowContext(null, null, MobileNetwork.UNKNOWN);
+        session.begin();
+        session.startTimer(FIRST_SCREEN_TIMEOUT_MS, ussdTimeout);
+        stage = Stage.USSD_RUNNING;
+        String text = carry + "Checking your " + provider.network().serviceName + " balance. "
+                + "You'll need to enter your PIN yourself.";
+        carry = "";
+        return AssistantResponse.launch(text, call);
+    }
+
+    /**
+     * Balance screens. Unlike a payment, the service keeps watching after the PIN prompt, but only to read the
+     * RESULT screen: anything with an input box (the PIN prompt) is ignored, input fields are never read, and
+     * nothing is ever typed there. The balance is shown and spoken but kept out of AI history and memory.
+     */
+    private UssdAction onBalanceScreen(UssdScreen s) {
+        if (stage == Stage.AWAIT_BALANCE) {
+            if (s.kind == UssdScreen.Kind.PIN_PROMPT || s.hasInput || s.passwordInput) {
+                return UssdAction.waitForScreen();
+            }
+            finishBalance(s);
+            return UssdAction.waitForScreen();
+        }
+        session.logScreen(s);
+        if (!session.nextStep()) {
+            end(State.FAILED, "The balance check took too many steps, so I stopped.", true, false);
+            return UssdAction.fail("too many steps");
+        }
+        session.startTimer(STEP_TIMEOUT_MS, ussdTimeout);
+        UssdAction a = provider.decideBalance(flow, s);
+        switch (a.type) {
+            case HALT: {
+                stage = Stage.AWAIT_BALANCE;
+                session.cancelTimer();
+                session.startTimer(PIN_STAGE_TIMEOUT_MS, finalTimeout);
+                String name = provider.network().serviceName;
+                post(AssistantResponse.reply(name + " is asking for your PIN. Enter it yourself on the screen, "
+                        + "and I'll read out your balance."));
+                return UssdAction.waitForScreen();
+            }
+            case FAIL:
+                end(State.FAILED, a.reason + " Nothing was sent.", true, false);
+                return a;
+            default:
+                return a;
+        }
+    }
+
+    private void finishBalance(UssdScreen s) {
+        String net = provider.network().serviceName;
+        java.math.BigDecimal bal = UssdScreenParser.extractBalance(s.text);
+        String one = s.text.replaceAll("\\s+", " ").trim();
+        if (one.length() > 280) one = one.substring(0, 280) + "...";
+        String shown = net + " says: " + one;
+        String spoken = bal != null
+                ? "Your " + net + " balance is " + TransactionConfirmationManager.spokenKwacha(bal) + "."
+                : net + " says: " + one;
+        end(State.COMPLETED, null, false, false);
+        post(AssistantResponse.reply(shown).withSpoken(spoken).asSensitive());
+    }
+
+    private AssistantResponse startUssd() {
+        if (!UssdAutomationService.isEnabled(app)) return accessibilityPrompt();
         Intent call = buildCallIntent();
         if (call == null) {
             String msg = "I couldn't tell which SIM to dial on. Set the " + provider.network().shortName
@@ -536,6 +642,10 @@ public final class MobileMoneyManager {
 
     /** Called by the accessibility service for each new USSD screen. Returns what to do with it. */
     public UssdAction onUssdScreen(UssdScreen s) {
+        if (balanceMode && session.isActive()
+                && (stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_BALANCE)) {
+            return onBalanceScreen(s);
+        }
         if (stage != Stage.USSD_RUNNING || !session.isActive() || session.isHalted()) {
             return UssdAction.waitForScreen();
         }
@@ -618,9 +728,13 @@ public final class MobileMoneyManager {
     // ------------------------------------------------------------------ ending
 
     private AssistantResponse cancelByUser() {
-        boolean dialog = stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_FINAL;
+        boolean dialog = stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_FINAL || stage == Stage.AWAIT_BALANCE;
         boolean atPin = stage == Stage.AWAIT_FINAL;
+        boolean wasBalance = balanceMode;
         end(State.CANCELLED, null, false, dialog);
+        if (wasBalance) {
+            return AssistantResponse.reply("Okay, I've cancelled the balance check and closed the screen.");
+        }
         return AssistantResponse.reply(atPin
                 ? "Cancelled. I closed the " + (provider == null ? "provider" : provider.network().shortName)
                 + " screen. Don't enter your PIN. If you already did, check your SMS or balance before trying again."
@@ -641,6 +755,7 @@ public final class MobileMoneyManager {
         if (state.isActive()) state.transition(terminal);
         session.end();
         stage = Stage.NONE;
+        balanceMode = false;
         if (cancelDialog) UssdAutomationService.requestCancel();
         if (message != null) {
             post(error ? AssistantResponse.error(message) : AssistantResponse.reply(message));
