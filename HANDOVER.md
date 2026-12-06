@@ -1,4 +1,4 @@
-# Helper AI – handover (v0.3.0)
+# Helper AI – handover (v0.3.1)
 
 Package `com.silungwe.helperai` · Java + XML · minSdk 26 / targetSdk 34 · arm64-v8a only · built only via GitHub Actions
 (no local SDK/Gradle; sandbox cannot reach Maven or Hugging Face). Target: TECNO Spark 20 (Android 13).
