@@ -1,4 +1,4 @@
-# Helper AI – handover (v0.3.1)
+# Helper AI – handover (v0.5.0)
 
 Package `com.silungwe.helperai` · Java + XML · minSdk 26 / targetSdk 34 · arm64-v8a only · built only via GitHub Actions
 (no local SDK/Gradle; sandbox cannot reach Maven or Hugging Face). Target: TECNO Spark 20 (Android 13).
@@ -45,3 +45,33 @@ Errors appear as check-run annotations. Verify the manifest inside the APK each 
 "Continue HELPER AI (github.com/Silungwe06/helper-ai, Java+XML Android, package com.silungwe.helperai). Read HANDOVER.md, inspect the code,
 then start Milestone 3 on branch feature/local-llm as described there. No local SDK; CI is the only build path; verify the APK manifest
 after every build; never put tokens in URLs or output; ask me for a NEW fine-grained token (Contents+Actions+Workflows) limited to the repo."
+
+
+## v0.5.0 – voice-prepared mobile money (Airtel Money first)  [commit c43621d]
+Package `com.silungwe.helperai.momo`. Pure-Java core (unit-tested, 32 checks passed locally with a stub runner):
+TransactionIntentParser, UssdScreenParser, TransactionStateManager, TransactionConfirmationManager, OperatorClassifier, PhoneNumbers.
+Android layer: ContactResolver, NetworkDetectionManager (SIM MCC/MNC 645-01/02/03, dual-SIM PhoneAccountHandle),
+UssdSessionManager, UssdAutomationService (AccessibilityService), MobileMoneyManager (orchestrator, hooked into AssistantEngine first).
+Providers: AirtelMoneyProvider (*115#, label-driven menu matching, NOT hard-coded digits); MtnMomoProvider/ZamtelKwachaProvider are stubs.
+
+Safety design: state machine refuses AWAITING_USER_PIN unless recipient+amount+network verified; provider-shown name/amount/number are
+checked before the PIN stage; service halts and stops reading the dialog at that point; input fields are never read; PIN-looking speech/text
+is rejected and hidden from history and never reaches the AI; no automatic retries after the amount was typed.
+
+## NOT verified (read before trusting)
+- Gradle compile and `testDebugUnitTest` for the Android layer have NOT been seen passing: the sandbox cannot reach the GitHub API, so the CI result
+  for c43621d is unknown. Check Actions first; fix any compile errors in the momo package.
+- Never run on a phone. USSD automation on Android 13 (TECNO Spark 20) is untested: the dialog may be a different package than the
+  packageNames list in res/xml/ussd_service_config.xml (Transsion/HiOS), and Android 13 greys out accessibility for sideloaded APKs
+  until "Allow restricted settings" is chosen in App info.
+- Airtel menu labels come from screenshots only. Use voice command "ussd log" to dump the last screens seen when a run fails.
+- Permissions: READ_CONTACTS, READ_PHONE_STATE, CALL_PHONE, plus the accessibility service switched on by the user.
+
+## Next priorities
+1. Check the Actions run for c43621d; fix compile/test failures. 2. Install APK, test with a small amount to your own second number, airplane-mode off.
+3. Tune packageNames/labels from the "ussd log" output. 4. MTN and Zamtel provider modules. 5. Encrypted key storage.
+
+## Prompt for next session
+"Continue HELPER AI (github.com/Silungwe06/helper-ai). Read HANDOVER.md. First confirm the GitHub Actions build for v0.5.0 is green and fix any
+errors in app/src/main/java/com/silungwe/helperai/momo. Then refine the Airtel USSD flow from real 'ussd log' output. Never weaken the PIN-stop rules.
+Ask me for a NEW fine-grained token limited to the repo."
