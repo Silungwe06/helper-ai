@@ -49,4 +49,17 @@
     <string name="settings_model_error">Enter a model name</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
+
+    <string name="greeting_tap">Hi Silu, I\'m Helper AI. Tap the mic and say something.</string>
+    <string name="greeting_hf">Hi Silu, I\'m Helper AI. Just say something.</string>
+    <string name="hf_goodbye_reply">Okay, talk soon.</string>
+    <string name="status_hf_ended">Hands-free ended. Tap the mic to start again.</string>
+    <string name="hf_on">Hands-free on: tap the mic once, then just talk. Say stop or goodbye to end.</string>
+    <string name="hf_off">Hands-free off</string>
+    <string name="cd_handsfree_on">Hands-free conversation is on. Tap to turn off.</string>
+    <string name="cd_handsfree_off">Hands-free conversation is off. Tap to turn on.</string>
+    <string name="tts_banner">Voice output isn\'t working: no speech voice data found. Tap here to install it.</string>
+    <string name="error_tts_install">Couldn\'t open the voice data installer. Open Android Settings, search for Text-to-speech and install a voice.</string>
+    <string name="voice_check_button">Voice check</string>
+    <string name="voice_check_phrase">Voice check. Hello, this is Helper AI speaking.</string>
 </resources>

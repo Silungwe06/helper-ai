@@ -5,12 +5,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.tts.TextToSpeech;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
@@ -28,6 +32,7 @@ import com.silungwe.helperai.settings.AssistantSettings;
 import com.silungwe.helperai.ui.ListeningIndicatorView;
 import com.silungwe.helperai.ui.MessageAdapter;
 import com.silungwe.helperai.util.NetworkUtils;
+import com.silungwe.helperai.voice.AudioFocusHelper;
 import com.silungwe.helperai.voice.SpeechOutputManager;
 import com.silungwe.helperai.voice.VoiceRecognitionManager;
 
@@ -40,6 +45,8 @@ public class MainActivity extends AppCompatActivity {
     private enum UiState { IDLE, LISTENING, THINKING, SPEAKING }
 
     private static final int HISTORY_LIMIT = 12;
+    /** Greeting plays once per process, never on resume or rotation. */
+    private static boolean greeted;
 
     private ConversationManager conversation;
     private MessageAdapter adapter;
@@ -59,6 +66,14 @@ public class MainActivity extends AppCompatActivity {
     private ImageButton micButton;
     private ImageButton muteButton;
     private EditText inputText;
+    private View ttsBanner;
+    private ImageButton handsFreeButton;
+
+    private AudioFocusHelper audioFocus;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    /** True while a hands-free conversation is running (relisten after each reply). */
+    private boolean hfActive;
+    private int errorStreak;
 
     private UiState uiState = UiState.IDLE;
     private boolean started;
@@ -73,6 +88,7 @@ public class MainActivity extends AppCompatActivity {
         permissions = new PermissionManager(this);
         conversation = new ConversationManager();
         voice = new VoiceRecognitionManager(this);
+        audioFocus = new AudioFocusHelper(this);
         speech = new SpeechOutputManager(this);
         engine = new AssistantEngine(this, new OpenAiCompatibleService(this, settings));
 
@@ -81,7 +97,14 @@ public class MainActivity extends AppCompatActivity {
         setupListeners();
 
         voice.setListener(voiceListener);
+        speech.setUnavailableListener(new Runnable() {
+            @Override
+            public void run() {
+                ttsBanner.setVisibility(View.VISIBLE);
+            }
+        });
         updateMuteIcon();
+        updateHandsFreeIcon();
         updateAiStatus();
         setState(UiState.IDLE);
     }
@@ -97,6 +120,8 @@ public class MainActivity extends AppCompatActivity {
         micButton = findViewById(R.id.micButton);
         muteButton = findViewById(R.id.muteButton);
         inputText = findViewById(R.id.inputText);
+        ttsBanner = findViewById(R.id.ttsBanner);
+        handsFreeButton = findViewById(R.id.handsFreeButton);
     }
 
     private void setupConversationList() {
@@ -174,6 +199,24 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        ttsBanner.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openTtsInstall();
+            }
+        });
+
+        handsFreeButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean on = !settings.isHandsFree();
+                settings.setHandsFree(on);
+                updateHandsFreeIcon();
+                if (!on) endHandsFree(null);
+                Toast.makeText(MainActivity.this, on ? R.string.hf_on : R.string.hf_off, Toast.LENGTH_LONG).show();
+            }
+        });
+
         View.OnClickListener chipListener = new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -192,17 +235,29 @@ public class MainActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         started = true;
+        if (!greeted) {
+            greeted = true;
+            greet();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (speech.isFailed()) {
+            ttsBanner.setVisibility(View.GONE);
+            speech.reinit();
+        }
         updateAiStatus();
     }
 
     @Override
     protected void onStop() {
         started = false;
+        hfActive = false;
+        errorStreak = 0;
+        cancelRelisten();
+        audioFocus.release();
         // Never keep the microphone open or keep talking while in the background.
         voice.cancel();
         speech.stop();
@@ -214,6 +269,8 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        cancelRelisten();
+        audioFocus.release();
         engine.cancel();
         voice.destroy();
         speech.shutdown();
@@ -223,6 +280,12 @@ public class MainActivity extends AppCompatActivity {
     // ---------------------------------------------------------------- mic flow
 
     private void onMicClicked() {
+        cancelRelisten();
+        if (hfActive && uiState != UiState.IDLE) {
+            // Any tap during an active hands-free conversation ends it.
+            endHandsFree(null);
+            return;
+        }
         switch (uiState) {
             case LISTENING:
                 setState(UiState.LISTENING, getString(R.string.status_processing));
@@ -235,9 +298,13 @@ public class MainActivity extends AppCompatActivity {
             case SPEAKING:
                 speech.stop();
                 pendingIntent = null;
+                hfActive = settings.isHandsFree();
+                errorStreak = 0;
                 startListeningFlow();
                 break;
             default:
+                hfActive = settings.isHandsFree();
+                errorStreak = 0;
                 startListeningFlow();
         }
     }
@@ -317,7 +384,13 @@ public class MainActivity extends AppCompatActivity {
         @Override
         public void onFinalResult(String text) {
             transcriptText.setText("");
-            if (uiState == UiState.LISTENING) submitUserText(text);
+            if (uiState != UiState.LISTENING) return;
+            errorStreak = 0;
+            if (hfActive && isStopPhrase(text)) {
+                finishWithGoodbye(text);
+            } else {
+                submitUserText(text);
+            }
         }
 
         @Override
@@ -325,26 +398,35 @@ public class MainActivity extends AppCompatActivity {
             transcriptText.setText("");
             switch (type) {
                 case PERMISSION:
+                    hfActive = false;
                     setState(UiState.IDLE);
                     requestMicPermission();
                     break;
                 case NO_SPEECH:
+                    // Silence timeout ends a hands-free conversation.
+                    if (hfActive) endHandsFree(getString(R.string.status_hf_ended));
+                    else setState(UiState.IDLE, getString(R.string.status_no_speech));
+                    break;
                 case NO_MATCH:
-                    setState(UiState.IDLE, getString(R.string.status_no_speech));
+                    if (!retryAfterError()) setState(UiState.IDLE, getString(R.string.status_no_speech));
                     break;
                 case BUSY:
-                    setState(UiState.IDLE, getString(R.string.status_busy));
+                    if (!retryAfterError()) setState(UiState.IDLE, getString(R.string.status_busy));
                     break;
                 case NETWORK:
+                    hfActive = false;
                     setState(UiState.IDLE);
                     conversation.add(Message.Role.ERROR, getString(R.string.error_speech_network));
                     break;
                 case UNAVAILABLE:
+                    hfActive = false;
                     showSpeechUnavailable();
                     break;
                 default:
-                    setState(UiState.IDLE);
-                    conversation.add(Message.Role.ERROR, getString(R.string.error_speech_generic));
+                    if (!retryAfterError()) {
+                        setState(UiState.IDLE);
+                        conversation.add(Message.Role.ERROR, getString(R.string.error_speech_generic));
+                    }
             }
         }
     };
@@ -362,6 +444,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void interruptAll() {
+        cancelRelisten();
         voice.cancel();
         speech.stop();
         engine.cancel();
@@ -388,11 +471,21 @@ public class MainActivity extends AppCompatActivity {
         if (response.clearConversation) conversation.clear();
         conversation.add(response.isError ? Message.Role.ERROR : Message.Role.ASSISTANT, response.text);
 
-        boolean canSpeak = started && settings.isVoiceEnabled() && speech.isAvailable();
+        if (response.isError) {
+            errorStreak++;
+            if (errorStreak > 2) hfActive = false;
+        } else {
+            errorStreak = 0;
+        }
         pendingIntent = started ? response.followUpIntent : null;
+        speakText(response.text);
+    }
+
+    private void speakText(String text) {
+        boolean canSpeak = started && settings.isVoiceEnabled() && speech.isAvailable();
         if (canSpeak) {
             setState(UiState.SPEAKING);
-            speech.speak(response.text, new SpeechOutputManager.Callback() {
+            speech.speak(text, new SpeechOutputManager.Callback() {
                 @Override
                 public void onFinished() {
                     onSpeechFinished();
@@ -409,12 +502,108 @@ public class MainActivity extends AppCompatActivity {
         Intent intent = pendingIntent;
         pendingIntent = null;
         if (intent != null && started) {
+            hfActive = false;
             try {
                 startActivity(intent);
             } catch (ActivityNotFoundException | SecurityException e) {
                 conversation.add(Message.Role.ERROR, "I couldn't open that app.");
             }
+            return;
         }
+        // Hands-free: listen again only after speech has fully finished.
+        if (hfActive && started) scheduleRelisten(450);
+    }
+
+    // ---------------------------------------------------------------- greeting / hands-free
+
+    private void greet() {
+        String text = getString(settings.isHandsFree() ? R.string.greeting_hf : R.string.greeting_tap);
+        conversation.add(Message.Role.ASSISTANT, text);
+        hfActive = settings.isHandsFree() && permissions.hasMicPermission() && voice.isAvailable();
+        errorStreak = 0;
+        speakText(text);
+    }
+
+    private final Runnable relistenRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!hfActive || !started || isFinishing() || isDestroyed()) return;
+            if (uiState != UiState.IDLE) return; // never listen while speaking or thinking
+            if (!permissions.hasMicPermission() || !voice.isAvailable()) {
+                endHandsFree(null);
+                return;
+            }
+            startListeningFlow();
+        }
+    };
+
+    private void scheduleRelisten(long delayMs) {
+        handler.removeCallbacks(relistenRunnable);
+        handler.postDelayed(relistenRunnable, delayMs);
+    }
+
+    private void cancelRelisten() {
+        handler.removeCallbacks(relistenRunnable);
+    }
+
+    /** Stops listening/speaking/thinking and leaves hands-free mode. */
+    private void endHandsFree(String status) {
+        hfActive = false;
+        errorStreak = 0;
+        cancelRelisten();
+        voice.cancel();
+        speech.stop();
+        engine.cancel();
+        pendingIntent = null;
+        transcriptText.setText("");
+        setState(UiState.IDLE, status);
+    }
+
+    /** Returns true if a retry was scheduled or the session was ended; false when not hands-free. */
+    private boolean retryAfterError() {
+        if (!hfActive) return false;
+        errorStreak++;
+        if (errorStreak > 2) {
+            endHandsFree(getString(R.string.status_hf_ended));
+        } else {
+            setState(UiState.IDLE);
+            scheduleRelisten(900);
+        }
+        return true;
+    }
+
+    private static boolean isStopPhrase(String text) {
+        String t = text.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z' ]", " ").replaceAll("\\s+", " ").trim();
+        return t.equals("stop") || t.equals("goodbye") || t.equals("good bye") || t.equals("bye")
+                || t.equals("stop listening") || t.equals("stop talking") || t.equals("that's all")
+                || t.equals("thats all") || t.equals("end conversation");
+    }
+
+    private void finishWithGoodbye(String userText) {
+        conversation.add(Message.Role.USER, userText);
+        hfActive = false;
+        pendingIntent = null;
+        String reply = getString(R.string.hf_goodbye_reply);
+        conversation.add(Message.Role.ASSISTANT, reply);
+        speakText(reply);
+    }
+
+    private void openTtsInstall() {
+        try {
+            startActivity(new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA));
+        } catch (ActivityNotFoundException e) {
+            try {
+                startActivity(new Intent("com.android.settings.TTS_SETTINGS"));
+            } catch (ActivityNotFoundException e2) {
+                conversation.add(Message.Role.ERROR, getString(R.string.error_tts_install));
+            }
+        }
+    }
+
+    private void updateHandsFreeIcon() {
+        boolean on = settings.isHandsFree();
+        handsFreeButton.setColorFilter(ContextCompat.getColor(this, on ? R.color.accent_light : R.color.text_hint));
+        handsFreeButton.setContentDescription(getString(on ? R.string.cd_handsfree_on : R.string.cd_handsfree_off));
     }
 
     // ---------------------------------------------------------------- UI state
@@ -427,21 +616,25 @@ public class MainActivity extends AppCompatActivity {
         uiState = state;
         switch (state) {
             case LISTENING:
+                audioFocus.acquire(true);
                 indicator.setState(ListeningIndicatorView.State.LISTENING);
                 setMic(R.drawable.ic_stop, R.string.cd_stop);
                 statusText.setText(statusOverride != null ? statusOverride : getString(R.string.status_listening));
                 break;
             case THINKING:
+                audioFocus.release();
                 indicator.setState(ListeningIndicatorView.State.THINKING);
                 setMic(R.drawable.ic_stop, R.string.cd_stop);
                 statusText.setText(R.string.status_thinking);
                 break;
             case SPEAKING:
+                audioFocus.acquire(false);
                 indicator.setState(ListeningIndicatorView.State.SPEAKING);
                 setMic(R.drawable.ic_stop, R.string.cd_stop);
                 statusText.setText(R.string.status_speaking);
                 break;
             default:
+                audioFocus.release();
                 indicator.setState(ListeningIndicatorView.State.IDLE);
                 setMic(R.drawable.ic_mic, R.string.cd_start_listening);
                 statusText.setText(statusOverride != null ? statusOverride : getString(R.string.status_idle));
@@ -490,6 +683,15 @@ public class MainActivity extends AppCompatActivity {
         key.setText(settings.getApiKey());
         endpoint.setText(settings.getEndpoint());
         model.setText(settings.getModel());
+        final TextView voiceResult = view.findViewById(R.id.voiceCheckResult);
+        view.findViewById(R.id.voiceCheckButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                voiceResult.setText(speech.describeVoice());
+                voiceResult.setVisibility(View.VISIBLE);
+                speech.speak(getString(R.string.voice_check_phrase), null);
+            }
+        });
 
         final AlertDialog dialog = new AlertDialog.Builder(this, R.style.HelperDialog)
                 .setTitle(R.string.settings_title)

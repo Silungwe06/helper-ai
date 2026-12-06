@@ -76,6 +76,14 @@
         </LinearLayout>
 
         <ImageButton
+            android:id="@+id/handsFreeButton"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/cd_handsfree_off"
+            android:src="@drawable/ic_hands_free" />
+
+        <ImageButton
             android:id="@+id/muteButton"
             android:layout_width="44dp"
             android:layout_height="44dp"
@@ -92,6 +100,25 @@
             android:src="@drawable/ic_settings" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/ttsBanner"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/bg_bubble_error"
+        android:clickable="true"
+        android:focusable="true"
+        android:padding="12dp"
+        android:text="@string/tts_banner"
+        android:textColor="@color/text_primary"
+        android:textSize="13sp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/header" />
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/messageList"
         android:layout_width="0dp"
@@ -104,7 +131,7 @@
         app:layout_constraintBottom_toTopOf="@+id/bottomPanel"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/header" />
+        app:layout_constraintTop_toBottomOf="@+id/ttsBanner" />
 
     <LinearLayout
         android:id="@+id/emptyState"
@@ -117,7 +144,7 @@
         app:layout_constraintBottom_toTopOf="@+id/bottomPanel"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/header">
+        app:layout_constraintTop_toBottomOf="@+id/ttsBanner">
 
         <TextView
             android:layout_width="wrap_content"

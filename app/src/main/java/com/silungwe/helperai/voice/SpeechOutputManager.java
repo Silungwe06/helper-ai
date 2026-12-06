@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 
 import java.util.Locale;
 import java.util.Map;
@@ -22,6 +23,8 @@ public class SpeechOutputManager {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Map<String, Callback> callbacks = new ConcurrentHashMap<>();
+    private final Context appContext;
+    private Runnable unavailableListener;
     private TextToSpeech tts;
     private volatile boolean ready;
     private volatile boolean failed;
@@ -29,7 +32,12 @@ public class SpeechOutputManager {
     private String queuedText;
 
     public SpeechOutputManager(Context context) {
-        tts = new TextToSpeech(context.getApplicationContext(), new TextToSpeech.OnInitListener() {
+        appContext = context.getApplicationContext();
+        init();
+    }
+
+    private void init() {
+        tts = new TextToSpeech(appContext, new TextToSpeech.OnInitListener() {
             @Override
             public void onInit(final int status) {
                 mainHandler.post(new Runnable() {
@@ -82,6 +90,64 @@ public class SpeechOutputManager {
         if (queuedId != null) finish(queuedId);
         queuedId = null;
         queuedText = null;
+        if (unavailableListener != null) unavailableListener.run();
+    }
+
+    /** Called (main thread) when the TTS engine or its voice data is missing or failed to start. */
+    public void setUnavailableListener(Runnable listener) {
+        unavailableListener = listener;
+        if (failed && listener != null) listener.run();
+    }
+
+    public boolean isFailed() {
+        return failed;
+    }
+
+    /** Re-create the engine, e.g. after the user installed voice data. */
+    public void reinit() {
+        callbacks.clear();
+        queuedId = null;
+        queuedText = null;
+        if (tts != null) {
+            try {
+                tts.stop();
+                tts.shutdown();
+            } catch (Exception ignored) {
+            }
+            tts = null;
+        }
+        ready = false;
+        failed = false;
+        init();
+    }
+
+    /** Human-readable engine/voice report for the "Voice check" in Settings. */
+    public String describeVoice() {
+        if (tts == null || failed) {
+            return "Text-to-speech is not available. Install voice data (tap the banner on the main screen).";
+        }
+        StringBuilder sb = new StringBuilder();
+        String engine = null;
+        try {
+            engine = tts.getDefaultEngine();
+        } catch (Exception ignored) {
+        }
+        sb.append("Engine: ").append(engine == null ? "unknown" : engine);
+        Voice v = null;
+        try {
+            v = tts.getVoice();
+        } catch (Exception ignored) {
+        }
+        if (v == null) {
+            sb.append("\nVoice: default (details not reported by this engine)");
+        } else {
+            sb.append("\nVoice: ").append(v.getName());
+            sb.append("\nLanguage: ").append(v.getLocale());
+            sb.append("\nWorks offline: ").append(v.isNetworkConnectionRequired()
+                    ? "NO - this voice needs internet. Install offline voice data."
+                    : "yes");
+        }
+        return sb.toString();
     }
 
     /** False when no usable text-to-speech engine/voice is installed on the device. */

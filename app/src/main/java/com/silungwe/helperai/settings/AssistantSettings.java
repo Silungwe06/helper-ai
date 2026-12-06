@@ -16,6 +16,7 @@ public class AssistantSettings {
     private static final String KEY_ENDPOINT = "endpoint";
     private static final String KEY_MODEL = "model";
     private static final String KEY_VOICE = "voice_enabled";
+    private static final String KEY_HANDS_FREE = "hands_free";
 
     private final SharedPreferences prefs;
 
@@ -27,6 +28,7 @@ public class AssistantSettings {
     public String getEndpoint() { return prefs.getString(KEY_ENDPOINT, DEFAULT_ENDPOINT); }
     public String getModel() { return prefs.getString(KEY_MODEL, DEFAULT_MODEL); }
     public boolean isVoiceEnabled() { return prefs.getBoolean(KEY_VOICE, true); }
+    public boolean isHandsFree() { return prefs.getBoolean(KEY_HANDS_FREE, false); }
     public boolean isAiConfigured() { return !getApiKey().trim().isEmpty(); }
 
     public void save(String apiKey, String endpoint, String model) {
@@ -35,6 +37,10 @@ public class AssistantSettings {
                 .putString(KEY_ENDPOINT, endpoint)
                 .putString(KEY_MODEL, model)
                 .apply();
+    }
+
+    public void setHandsFree(boolean enabled) {
+        prefs.edit().putBoolean(KEY_HANDS_FREE, enabled).apply();
     }
 
     public void setVoiceEnabled(boolean enabled) {

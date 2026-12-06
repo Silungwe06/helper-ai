@@ -38,5 +38,22 @@
             style="@style/SettingsField"
             android:importantForAutofill="no"
             android:inputType="text" />
+
+        <TextView style="@style/SettingsLabel" android:text="@string/voice_check_button" />
+        <TextView
+            android:id="@+id/voiceCheckButton"
+            style="@style/SuggestionChip"
+            android:layout_marginTop="0dp"
+            android:text="@string/voice_check_button" />
+        <TextView
+            android:id="@+id/voiceCheckResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            android:textColor="@color/text_secondary"
+            android:textIsSelectable="true"
+            android:textSize="12sp"
+            android:visibility="gone" />
     </LinearLayout>
 </ScrollView>
