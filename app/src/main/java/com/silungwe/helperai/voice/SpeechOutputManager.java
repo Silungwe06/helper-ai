@@ -1,0 +1,156 @@
+package com.silungwe.helperai.voice;
+
+import android.content.Context;
+import android.media.AudioAttributes;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** Text-to-speech wrapper. Call from the main thread; callbacks arrive on the main thread. */
+public class SpeechOutputManager {
+
+    public interface Callback {
+        /** Called once when the utterance finished, failed, or could not be spoken at all. */
+        void onFinished();
+    }
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Map<String, Callback> callbacks = new ConcurrentHashMap<>();
+    private TextToSpeech tts;
+    private volatile boolean ready;
+    private volatile boolean failed;
+    private String queuedId;
+    private String queuedText;
+
+    public SpeechOutputManager(Context context) {
+        tts = new TextToSpeech(context.getApplicationContext(), new TextToSpeech.OnInitListener() {
+            @Override
+            public void onInit(final int status) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        handleInit(status);
+                    }
+                });
+            }
+        });
+    }
+
+    private void handleInit(int status) {
+        if (tts == null) return;
+        if (status != TextToSpeech.SUCCESS) {
+            failInit();
+            return;
+        }
+        int result = tts.setLanguage(Locale.getDefault());
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            result = tts.setLanguage(Locale.US);
+        }
+        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+            failInit();
+            return;
+        }
+        tts.setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build());
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String utteranceId) { }
+            @Override public void onDone(String utteranceId) { finish(utteranceId); }
+            @Override public void onError(String utteranceId) { finish(utteranceId); }
+            @Override public void onError(String utteranceId, int errorCode) { finish(utteranceId); }
+            @Override public void onStop(String utteranceId, boolean interrupted) { finish(utteranceId); }
+        });
+        ready = true;
+        if (queuedText != null) {
+            String id = queuedId;
+            String text = queuedText;
+            queuedId = null;
+            queuedText = null;
+            speakNow(id, text);
+        }
+    }
+
+    private void failInit() {
+        failed = true;
+        if (queuedId != null) finish(queuedId);
+        queuedId = null;
+        queuedText = null;
+    }
+
+    /** False when no usable text-to-speech engine/voice is installed on the device. */
+    public boolean isAvailable() {
+        return !failed && tts != null;
+    }
+
+    public void speak(String text, Callback callback) {
+        callbacks.clear();
+        String clean = sanitize(text);
+        if (!isAvailable() || clean.isEmpty()) {
+            if (callback != null) postFinished(callback);
+            return;
+        }
+        String id = UUID.randomUUID().toString();
+        if (callback != null) callbacks.put(id, callback);
+        if (!ready) {
+            queuedId = id;
+            queuedText = clean;
+            return;
+        }
+        speakNow(id, clean);
+    }
+
+    private void speakNow(String id, String text) {
+        int max = TextToSpeech.getMaxSpeechInputLength();
+        if (text.length() >= max) text = text.substring(0, max - 1);
+        int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id);
+        if (result == TextToSpeech.ERROR) finish(id);
+    }
+
+    /** Stop speaking immediately. Pending callbacks are discarded, not invoked. */
+    public void stop() {
+        callbacks.clear();
+        queuedId = null;
+        queuedText = null;
+        if (tts != null) tts.stop();
+    }
+
+    public void shutdown() {
+        callbacks.clear();
+        if (tts != null) {
+            tts.stop();
+            tts.shutdown();
+            tts = null;
+        }
+        ready = false;
+    }
+
+    private void finish(String id) {
+        if (id == null) return;
+        Callback cb = callbacks.remove(id);
+        if (cb != null) postFinished(cb);
+    }
+
+    private void postFinished(final Callback cb) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                cb.onFinished();
+            }
+        });
+    }
+
+    private static String sanitize(String text) {
+        if (text == null) return "";
+        return text.replaceAll("https?://\\S+", " link ")
+                .replaceAll("[*_#`>~|]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+}
