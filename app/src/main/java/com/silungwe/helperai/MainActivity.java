@@ -33,6 +33,7 @@ import com.silungwe.helperai.assistant.AssistantEngine;
 import com.silungwe.helperai.assistant.AssistantResponse;
 import com.silungwe.helperai.conversation.ConversationManager;
 import com.silungwe.helperai.conversation.Message;
+import com.silungwe.helperai.momo.MobileMoneyManager;
 import com.silungwe.helperai.offline.OfflinePackDialog;
 import com.silungwe.helperai.offline.OfflinePackManager;
 import com.silungwe.helperai.permissions.PermissionManager;
@@ -54,6 +55,7 @@ public class MainActivity extends AppCompatActivity {
     private enum UiState { IDLE, LISTENING, THINKING, SPEAKING }
 
     private static final int HISTORY_LIMIT = 8;
+    private static final int REQUEST_MONEY_PERMISSIONS = 2001;
     /** Greeting plays once per process, never on resume or rotation. */
     private static boolean greeted;
 
@@ -119,6 +121,7 @@ public class MainActivity extends AppCompatActivity {
         setupListeners();
 
         voice.setListener(voiceListener);
+        MobileMoneyManager.get(this).setListener(moneyListener);
         speech.setUnavailableListener(new Runnable() {
             @Override
             public void run() {
@@ -281,6 +284,7 @@ public class MainActivity extends AppCompatActivity {
             speech.reinit();
         }
         updateAiStatus();
+        MobileMoneyManager.get(this).onAppResumed();
     }
 
     @Override
@@ -307,6 +311,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        MobileMoneyManager.get(this).setListener(null);
         cancelRelisten();
         audioFocus.release();
         engine.cancel();
@@ -391,6 +396,10 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissionsArray, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissionsArray, grantResults);
+        if (requestCode == REQUEST_MONEY_PERMISSIONS) {
+            MobileMoneyManager.get(this).onPermissionsResult(permissionsArray, grantResults);
+            return;
+        }
         if (requestCode != PermissionManager.REQUEST_RECORD_AUDIO) return;
         if (permissions.isMicGranted(requestCode, grantResults)) {
             startListeningFlow();
@@ -496,7 +505,7 @@ public class MainActivity extends AppCompatActivity {
     private void submitUserText(String text) {
         String trimmed = text.trim();
         if (trimmed.isEmpty()) return;
-        conversation.add(Message.Role.USER, trimmed);
+        conversation.add(Message.Role.USER, MobileMoneyManager.get(this).sanitizeForHistory(trimmed));
         setState(UiState.THINKING);
         resetStreamState();
         engine.process(trimmed, conversation.recentForModel(HISTORY_LIMIT), new AssistantEngine.Callback() {
@@ -620,8 +629,29 @@ public class MainActivity extends AppCompatActivity {
             errorStreak = 0;
         }
         pendingIntent = started ? response.followUpIntent : null;
-        speakText(response.text);
+        speakText(response.spokenText != null ? response.spokenText : response.text);
+        if (response.permissionsNeeded != null && started) {
+            androidx.core.app.ActivityCompat.requestPermissions(this, response.permissionsNeeded,
+                    REQUEST_MONEY_PERMISSIONS);
+        }
     }
+
+    /** Messages the money manager pushes on its own (USSD results). They may arrive while backgrounded. */
+    private final MobileMoneyManager.Listener moneyListener = new MobileMoneyManager.Listener() {
+        @Override
+        public void onMoneyResponse(AssistantResponse response) {
+            if (isFinishing() || isDestroyed()) return;
+            conversation.add(response.isError ? Message.Role.ERROR : Message.Role.ASSISTANT, response.text);
+            String spoken = response.spokenText != null ? response.spokenText : response.text;
+            // Transaction updates are important: speak them even though the dialer is in front.
+            if (settings.isVoiceEnabled() && speech.isAvailable()) {
+                speech.speak(spoken, new SpeechOutputManager.Callback() {
+                    @Override
+                    public void onFinished() { }
+                });
+            }
+        }
+    };
 
     private void speakText(String text) {
         boolean canSpeak = started && settings.isVoiceEnabled() && speech.isAvailable();

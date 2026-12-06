@@ -10,8 +10,8 @@ android {
         applicationId "com.silungwe.helperai"
         minSdk 26
         targetSdk 34
-        versionCode 5
-        versionName "0.4.0"
+        versionCode 6
+        versionName "0.5.0"
 
         ndk {
             // Target phone is arm64 (TECNO Spark 20): keeps the APK small.
@@ -41,4 +41,6 @@ dependencies {
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
     implementation 'net.java.dev.jna:jna:5.13.0@aar'
     implementation 'com.alphacephei:vosk-android:0.3.47'
+
+    testImplementation 'junit:junit:4.13.2'
 }

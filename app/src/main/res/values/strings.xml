@@ -79,4 +79,7 @@
     <string name="pack_cancel">Pause download</string>
     <string name="pack_delete">Remove pack</string>
     <string name="close">Close</string>
+
+    <string name="ussd_service_label">Helper AI USSD service</string>
+    <string name="ussd_service_description">Lets Helper AI read the mobile money menu screens and enter the menu choices, recipient number and amount you asked for. It stops at the PIN screen and never reads or stores your PIN.</string>
 </resources>

@@ -7,6 +7,7 @@ import android.os.Looper;
 import com.silungwe.helperai.ai.AIException;
 import com.silungwe.helperai.ai.AIService;
 import com.silungwe.helperai.conversation.Message;
+import com.silungwe.helperai.momo.MobileMoneyManager;
 
 import java.util.List;
 
@@ -34,12 +35,14 @@ public class AssistantEngine {
             " I can still help with the time, your battery and opening apps.";
 
     private final CommandProcessor commands;
+    private final MobileMoneyManager money;
     private final AIService aiService;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private int requestToken;
 
     public AssistantEngine(Context context, AIService aiService) {
         this.commands = new CommandProcessor(context);
+        this.money = MobileMoneyManager.get(context);
         this.aiService = aiService;
     }
 
@@ -50,6 +53,13 @@ public class AssistantEngine {
     /** Process the newest user message. {@code history} must already include it as the last item. */
     public void process(String input, List<Message> history, final Callback callback) {
         final int token = ++requestToken;
+
+        // Money requests (and any follow-up answers during one) never reach the cloud AI.
+        final AssistantResponse moneyReply = money.tryHandle(input);
+        if (moneyReply != null) {
+            deliver(token, callback, moneyReply);
+            return;
+        }
 
         final AssistantResponse local = commands.tryHandle(input);
         if (local != null) {

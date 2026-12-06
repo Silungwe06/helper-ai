@@ -24,13 +24,16 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Unit tests
+        run: gradle testDebugUnitTest --stacktrace 2>&1 | tee test.log; exit ${PIPESTATUS[0]}
+
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
 
       - name: Surface build errors as annotations
         if: failure()
         run: |
-          grep -E "error:|\.java:[0-9]+|AAPT|Execution failed|What went wrong|resource .* not found" build.log | head -40 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
+          grep -h -E "FAILED|AssertionError|error:|\.java:[0-9]+|AAPT|Execution failed|What went wrong|resource .* not found" build.log test.log 2>/dev/null | head -40 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
           sed -n '/What went wrong/,/Try:/p' build.log | head -20 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
 
       - name: Upload APK artifact
