@@ -726,7 +726,12 @@ public class MainActivity extends AppCompatActivity {
             public void onClick(View v) {
                 voiceResult.setText(speech.describeVoice() + "\n" + voice.describeEngine());
                 voiceResult.setVisibility(View.VISIBLE);
-                speech.speak(getString(R.string.voice_check_phrase), null);
+                speech.speak(getString(R.string.voice_check_phrase), new SpeechOutputManager.Callback() {
+                    @Override
+                    public void onFinished() {
+                        voiceResult.setText(speech.describeVoice() + "\n" + voice.describeEngine());
+                    }
+                });
             }
         });
 

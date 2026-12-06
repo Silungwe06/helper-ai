@@ -2,6 +2,7 @@ package com.silungwe.helperai.voice;
 
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
@@ -28,6 +29,7 @@ public class SpeechOutputManager {
     private TextToSpeech tts;
     private volatile boolean ready;
     private volatile boolean failed;
+    private volatile String lastEvent = "nothing spoken yet";
     private String queuedId;
     private String queuedText;
 
@@ -66,15 +68,15 @@ public class SpeechOutputManager {
         }
         preferOfflineVoice();
         tts.setAudioAttributes(new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build());
         tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-            @Override public void onStart(String utteranceId) { }
-            @Override public void onDone(String utteranceId) { finish(utteranceId); }
-            @Override public void onError(String utteranceId) { finish(utteranceId); }
-            @Override public void onError(String utteranceId, int errorCode) { finish(utteranceId); }
-            @Override public void onStop(String utteranceId, boolean interrupted) { finish(utteranceId); }
+            @Override public void onStart(String utteranceId) { lastEvent = "speaking started"; }
+            @Override public void onDone(String utteranceId) { lastEvent = "finished OK"; finish(utteranceId); }
+            @Override public void onError(String utteranceId) { lastEvent = "ERROR (unknown)"; finish(utteranceId); }
+            @Override public void onError(String utteranceId, int errorCode) { lastEvent = "ERROR code " + errorCode; finish(utteranceId); }
+            @Override public void onStop(String utteranceId, boolean interrupted) { lastEvent = "stopped"; finish(utteranceId); }
         });
         ready = true;
         if (queuedText != null) {
@@ -147,6 +149,12 @@ public class SpeechOutputManager {
             return "Text-to-speech is not available. Install voice data (tap the banner on the main screen).";
         }
         StringBuilder sb = new StringBuilder();
+        AudioManager am = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            sb.append("Media volume: ").append(am.getStreamVolume(AudioManager.STREAM_MUSIC))
+                    .append("/").append(am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).append("\n");
+        }
+        sb.append("Last speech: ").append(lastEvent).append("\n");
         String engine = null;
         try {
             engine = tts.getDefaultEngine();
@@ -196,7 +204,10 @@ public class SpeechOutputManager {
         int max = TextToSpeech.getMaxSpeechInputLength();
         if (text.length() >= max) text = text.substring(0, max - 1);
         int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id);
-        if (result == TextToSpeech.ERROR) finish(id);
+        if (result == TextToSpeech.ERROR) {
+            lastEvent = "speak() call failed";
+            finish(id);
+        }
     }
 
     /** Stop speaking immediately. Pending callbacks are discarded, not invoked. */
