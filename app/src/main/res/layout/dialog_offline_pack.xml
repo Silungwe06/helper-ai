@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="24dp">
+
+        <TextView
+            android:id="@+id/packStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/packDetail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <ProgressBar
+            android:id="@+id/packProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/packDownload"
+            style="@style/SuggestionChip"
+            android:text="@string/pack_download" />
+
+        <TextView
+            android:id="@+id/packImport"
+            style="@style/SuggestionChip"
+            android:text="@string/pack_import" />
+
+        <TextView
+            android:id="@+id/packCancel"
+            style="@style/SuggestionChip"
+            android:text="@string/pack_cancel" />
+
+        <TextView
+            android:id="@+id/packDelete"
+            style="@style/SuggestionChip"
+            android:layout_marginBottom="8dp"
+            android:text="@string/pack_delete" />
+    </LinearLayout>
+</ScrollView>

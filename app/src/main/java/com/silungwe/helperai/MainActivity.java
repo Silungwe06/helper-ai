@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +17,9 @@ import android.widget.ImageButton;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
@@ -27,6 +31,8 @@ import com.silungwe.helperai.assistant.AssistantEngine;
 import com.silungwe.helperai.assistant.AssistantResponse;
 import com.silungwe.helperai.conversation.ConversationManager;
 import com.silungwe.helperai.conversation.Message;
+import com.silungwe.helperai.offline.OfflinePackDialog;
+import com.silungwe.helperai.offline.OfflinePackManager;
 import com.silungwe.helperai.permissions.PermissionManager;
 import com.silungwe.helperai.settings.AssistantSettings;
 import com.silungwe.helperai.ui.ListeningIndicatorView;
@@ -34,6 +40,7 @@ import com.silungwe.helperai.ui.MessageAdapter;
 import com.silungwe.helperai.util.NetworkUtils;
 import com.silungwe.helperai.voice.AudioFocusHelper;
 import com.silungwe.helperai.voice.SpeechOutputManager;
+import com.silungwe.helperai.voice.VoskRecognitionEngine;
 import com.silungwe.helperai.voice.VoiceRecognitionManager;
 
 /**
@@ -70,6 +77,13 @@ public class MainActivity extends AppCompatActivity {
     private ImageButton handsFreeButton;
 
     private AudioFocusHelper audioFocus;
+    private final ActivityResultLauncher<String[]> importLauncher = registerForActivityResult(
+            new ActivityResultContracts.OpenDocument(), new ActivityResultCallback<Uri>() {
+                @Override
+                public void onActivityResult(Uri uri) {
+                    if (uri != null) OfflinePackManager.get(MainActivity.this).startImport(uri);
+                }
+            });
     private final Handler handler = new Handler(Looper.getMainLooper());
     /** True while a hands-free conversation is running (relisten after each reply). */
     private boolean hfActive;
@@ -105,6 +119,7 @@ public class MainActivity extends AppCompatActivity {
         });
         updateMuteIcon();
         updateHandsFreeIcon();
+        VoskRecognitionEngine.preload(this);
         updateAiStatus();
         setState(UiState.IDLE);
     }
@@ -265,6 +280,12 @@ public class MainActivity extends AppCompatActivity {
         transcriptText.setText("");
         if (uiState == UiState.LISTENING || uiState == UiState.SPEAKING) setState(UiState.IDLE);
         super.onStop();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND && !voice.isListening()) VoskRecognitionEngine.unloadModel();
     }
 
     @Override
@@ -683,11 +704,27 @@ public class MainActivity extends AppCompatActivity {
         key.setText(settings.getApiKey());
         endpoint.setText(settings.getEndpoint());
         model.setText(settings.getModel());
+        view.findViewById(R.id.packButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new OfflinePackDialog(MainActivity.this, new Runnable() {
+                    @Override
+                    public void run() {
+                        voice.resetEngines();
+                    }
+                }, new Runnable() {
+                    @Override
+                    public void run() {
+                        importLauncher.launch(new String[]{"*/*"});
+                    }
+                }).show();
+            }
+        });
         final TextView voiceResult = view.findViewById(R.id.voiceCheckResult);
         view.findViewById(R.id.voiceCheckButton).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                voiceResult.setText(speech.describeVoice());
+                voiceResult.setText(speech.describeVoice() + "\n" + voice.describeEngine());
                 voiceResult.setVisibility(View.VISIBLE);
                 speech.speak(getString(R.string.voice_check_phrase), null);
             }

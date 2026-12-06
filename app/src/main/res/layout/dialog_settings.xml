@@ -39,6 +39,13 @@
             android:importantForAutofill="no"
             android:inputType="text" />
 
+        <TextView style="@style/SettingsLabel" android:text="@string/settings_speech_label" />
+        <TextView
+            android:id="@+id/packButton"
+            style="@style/SuggestionChip"
+            android:layout_marginTop="0dp"
+            android:text="@string/pack_open" />
+
         <TextView style="@style/SettingsLabel" android:text="@string/voice_check_button" />
         <TextView
             android:id="@+id/voiceCheckButton"

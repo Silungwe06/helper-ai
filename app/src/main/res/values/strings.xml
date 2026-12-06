@@ -62,4 +62,20 @@
     <string name="error_tts_install">Couldn\'t open the voice data installer. Open Android Settings, search for Text-to-speech and install a voice.</string>
     <string name="voice_check_button">Voice check</string>
     <string name="voice_check_phrase">Voice check. Hello, this is Helper AI speaking.</string>
+
+    <string name="settings_speech_label">Offline speech</string>
+    <string name="pack_open">Offline speech pack</string>
+    <string name="pack_title">Offline speech pack</string>
+    <string name="pack_missing">Not installed</string>
+    <string name="pack_installed">Installed: speech works without internet</string>
+    <string name="pack_downloading">Downloading…</string>
+    <string name="pack_installing">Installing…</string>
+    <string name="pack_error">Something went wrong</string>
+    <string name="pack_hint">English model, about %1$s. Download once on Wi-Fi, or import the zip from storage.</string>
+    <string name="pack_download">Download</string>
+    <string name="pack_resume">Resume download</string>
+    <string name="pack_import">Import from file</string>
+    <string name="pack_cancel">Pause download</string>
+    <string name="pack_delete">Remove pack</string>
+    <string name="close">Close</string>
 </resources>

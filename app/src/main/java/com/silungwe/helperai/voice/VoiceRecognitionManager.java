@@ -1,21 +1,14 @@
 package com.silungwe.helperai.voice;
 
 import android.content.Context;
-import android.content.Intent;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 
-import java.util.ArrayList;
-import java.util.Locale;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
- * Wraps Android's SpeechRecognizer. All methods must be called on the main thread and all
- * listener callbacks are delivered on the main thread. A fresh recognizer is created for
- * every session, which avoids the "recognizer busy" problems of reusing one instance.
+ * Facade over the recognition engines. Order: Vosk (if the offline pack is installed), then the
+ * Android on-device recognizer (API 31+), then the default online SpeechRecognizer. An engine that
+ * reports UNAVAILABLE at start-up is skipped until resetEngines() is called. Main thread only.
  */
 public class VoiceRecognitionManager {
 
@@ -29,193 +22,122 @@ public class VoiceRecognitionManager {
         void onError(ErrorType type);
     }
 
-    private final Context context;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private SpeechRecognizer recognizer;
+    private final RecognitionEngine vosk;
+    private final RecognitionEngine onDevice;
+    private final RecognitionEngine online;
+    private final Set<RecognitionEngine> broken = new HashSet<>();
+    private RecognitionEngine active;
     private Listener listener;
     private boolean listening;
-    private float smoothedLevel;
 
     public VoiceRecognitionManager(Context context) {
-        this.context = context.getApplicationContext();
+        Context app = context.getApplicationContext();
+        vosk = new VoskRecognitionEngine(app);
+        onDevice = new SystemRecognitionEngine(app, true);
+        online = new SystemRecognitionEngine(app, false);
     }
 
     public void setListener(Listener listener) {
         this.listener = listener;
     }
 
+    private RecognitionEngine pick() {
+        RecognitionEngine[] order = {vosk, onDevice, online};
+        for (RecognitionEngine e : order) {
+            if (!broken.contains(e) && e.isAvailable()) return e;
+        }
+        return null;
+    }
+
     public boolean isAvailable() {
-        return SpeechRecognizer.isRecognitionAvailable(context);
+        return pick() != null;
     }
 
     public boolean isListening() {
         return listening;
     }
 
-    public void startListening() {
-        if (listening) return;
-        if (!isAvailable()) {
-            if (listener != null) listener.onError(ErrorType.UNAVAILABLE);
-            return;
-        }
-        releaseNow();
-        try {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(context);
-        } catch (Exception e) {
-            recognizer = null;
-            if (listener != null) listener.onError(ErrorType.UNAVAILABLE);
-            return;
-        }
-        recognizer.setRecognitionListener(recognitionListener);
-
-        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
-        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-        intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.getPackageName());
-
-        smoothedLevel = 0f;
-        listening = true;
-        try {
-            recognizer.startListening(intent);
-        } catch (Exception e) {
-            listening = false;
-            releaseNow();
-            if (listener != null) listener.onError(ErrorType.OTHER);
-        }
+    /** Which engine would be used right now, for the Voice check. */
+    public String describeEngine() {
+        RecognitionEngine e = pick();
+        return "Speech input: " + (e == null ? "none available" : e.name());
     }
 
-    /** Ask the recognizer to finish; a final result (or error) will still be delivered. */
-    public void stopListening() {
-        if (listening && recognizer != null) {
-            try {
-                recognizer.stopListening();
-            } catch (Exception ignored) {
-            }
+    /** Call after the offline pack was installed or removed. */
+    public void resetEngines() {
+        broken.clear();
+    }
+
+    public void startListening() {
+        if (listening) return;
+        begin(pick());
+    }
+
+    private void begin(RecognitionEngine engine) {
+        if (engine == null) {
+            if (listener != null) listener.onError(ErrorType.UNAVAILABLE);
+            return;
         }
+        active = engine;
+        listening = true;
+        engine.start(callback);
+    }
+
+    /** Ask the engine to finish; a final result (or error) is still delivered. */
+    public void stopListening() {
+        if (listening && active != null) active.stop();
     }
 
     /** Abort silently: no callbacks are delivered afterwards. */
     public void cancel() {
         listening = false;
-        releaseNow();
+        if (active != null) active.cancel();
     }
 
     public void destroy() {
         listening = false;
-        releaseNow();
+        vosk.destroy();
+        onDevice.destroy();
+        online.destroy();
         listener = null;
     }
 
-    private void releaseNow() {
-        if (recognizer != null) {
-            try {
-                recognizer.cancel();
-            } catch (Exception ignored) {
-            }
-            try {
-                recognizer.destroy();
-            } catch (Exception ignored) {
-            }
-            recognizer = null;
-        }
-    }
-
-    private void releaseLater() {
-        final SpeechRecognizer r = recognizer;
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (r == null) return;
-                try {
-                    r.destroy();
-                } catch (Exception ignored) {
-                }
-                if (recognizer == r) recognizer = null;
-            }
-        });
-    }
-
-    private static String firstResult(Bundle bundle) {
-        if (bundle == null) return "";
-        ArrayList<String> list = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (list == null || list.isEmpty() || list.get(0) == null) return "";
-        return list.get(0).trim();
-    }
-
-    private final RecognitionListener recognitionListener = new RecognitionListener() {
+    private final RecognitionEngine.Callback callback = new RecognitionEngine.Callback() {
         @Override
-        public void onReadyForSpeech(Bundle params) {
+        public void onReady() {
             if (listening && listener != null) listener.onListeningStarted();
         }
 
         @Override
-        public void onBeginningOfSpeech() { }
-
-        @Override
-        public void onRmsChanged(float rmsdB) {
-            if (!listening || listener == null) return;
-            float normalized = Math.max(0f, Math.min(1f, (rmsdB + 2f) / 12f));
-            smoothedLevel += (normalized - smoothedLevel) * 0.35f;
-            listener.onVolumeChanged(smoothedLevel);
+        public void onVolume(float level) {
+            if (listening && listener != null) listener.onVolumeChanged(level);
         }
 
         @Override
-        public void onBufferReceived(byte[] buffer) { }
+        public void onPartial(String text) {
+            if (listening && listener != null) listener.onPartialResult(text);
+        }
 
         @Override
-        public void onEndOfSpeech() { }
-
-        @Override
-        public void onError(int error) {
+        public void onFinal(String text) {
             if (!listening) return;
             listening = false;
-            releaseLater();
-            if (listener == null) return;
-            switch (error) {
-                case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
-                    listener.onError(ErrorType.PERMISSION);
-                    break;
-                case SpeechRecognizer.ERROR_NETWORK:
-                case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                case SpeechRecognizer.ERROR_SERVER:
-                    listener.onError(ErrorType.NETWORK);
-                    break;
-                case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                    listener.onError(ErrorType.NO_SPEECH);
-                    break;
-                case SpeechRecognizer.ERROR_NO_MATCH:
-                    listener.onError(ErrorType.NO_MATCH);
-                    break;
-                case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
-                case SpeechRecognizer.ERROR_TOO_MANY_REQUESTS:
-                    listener.onError(ErrorType.BUSY);
-                    break;
-                default:
-                    listener.onError(ErrorType.OTHER);
+            if (listener != null) listener.onFinalResult(text);
+        }
+
+        @Override
+        public void onError(ErrorType type) {
+            if (!listening) return;
+            if (type == ErrorType.UNAVAILABLE && active != null) {
+                broken.add(active);
+                RecognitionEngine next = pick();
+                if (next != null) {
+                    begin(next);
+                    return;
+                }
             }
-        }
-
-        @Override
-        public void onResults(Bundle results) {
-            if (!listening) return;
             listening = false;
-            releaseLater();
-            if (listener == null) return;
-            String text = firstResult(results);
-            if (text.isEmpty()) listener.onError(ErrorType.NO_MATCH);
-            else listener.onFinalResult(text);
+            if (listener != null) listener.onError(type);
         }
-
-        @Override
-        public void onPartialResults(Bundle partialResults) {
-            if (!listening || listener == null) return;
-            String text = firstResult(partialResults);
-            if (!text.isEmpty()) listener.onPartialResult(text);
-        }
-
-        @Override
-        public void onEvent(int eventType, Bundle params) { }
     };
 }

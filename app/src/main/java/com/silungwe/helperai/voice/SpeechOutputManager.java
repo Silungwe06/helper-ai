@@ -64,6 +64,7 @@ public class SpeechOutputManager {
             failInit();
             return;
         }
+        preferOfflineVoice();
         tts.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANT)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -82,6 +83,25 @@ public class SpeechOutputManager {
             queuedId = null;
             queuedText = null;
             speakNow(id, text);
+        }
+    }
+
+    /** If the default voice needs internet, switch to an installed offline voice of the same language. */
+    private void preferOfflineVoice() {
+        try {
+            Voice current = tts.getVoice();
+            if (current == null || !current.isNetworkConnectionRequired()) return;
+            java.util.Set<Voice> voices = tts.getVoices();
+            if (voices == null) return;
+            for (Voice v : voices) {
+                if (v.getLocale().getLanguage().equals(current.getLocale().getLanguage())
+                        && !v.isNetworkConnectionRequired()
+                        && !v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) {
+                    tts.setVoice(v);
+                    return;
+                }
+            }
+        } catch (Exception ignored) {
         }
     }
 
