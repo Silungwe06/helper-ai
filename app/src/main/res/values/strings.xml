@@ -1,4 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Helper AI</string>
+
+    <string name="status_idle">Tap the mic to speak</string>
+    <string name="status_listening">Listening…</string>
+    <string name="status_processing">Processing…</string>
+    <string name="status_thinking">Thinking… tap to cancel</string>
+    <string name="status_speaking">Speaking… tap to interrupt</string>
+    <string name="status_no_speech">I didn\'t catch that. Tap the mic and try again.</string>
+    <string name="status_busy">Speech recognition is busy. Try again in a moment.</string>
+    <string name="status_cancelled">Cancelled</string>
+    <string name="status_mic_denied">Microphone permission is needed for voice. You can still type.</string>
+
+    <string name="ai_status_basic">Basic mode · add API key in Settings</string>
+    <string name="ai_status_offline">Offline · AI unavailable</string>
+    <string name="ai_status_ready">AI connected · %1$s</string>
+
+    <string name="empty_title">How can I help?</string>
+    <string name="empty_subtitle">Tap the microphone and speak, or type below.</string>
+    <string name="suggestion_time">What time is it?</string>
+    <string name="suggestion_battery">Battery level</string>
+    <string name="suggestion_open">Open Settings</string>
+
+    <string name="input_hint">Type a message…</string>
+    <string name="cd_start_listening">Start listening</string>
+    <string name="cd_stop">Stop</string>
+    <string name="cd_send">Send message</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_mute">Mute assistant voice</string>
+    <string name="cd_unmute">Unmute assistant voice</string>
+
+    <string name="error_speech_unavailable">Speech recognition isn\'t available on this device. Install or enable the Google app, or type your message instead.</string>
+    <string name="error_speech_network">Speech recognition needs an internet connection right now. Check your connection, or type your message instead.</string>
+    <string name="error_speech_generic">Something went wrong with speech recognition. Please try again.</string>
+
+    <string name="perm_title">Microphone access</string>
+    <string name="perm_rationale">Helper AI needs the microphone to hear your voice commands. Audio is only used while you are listening.</string>
+    <string name="perm_settings_message">Microphone permission is turned off. Open Settings, choose Permissions, and allow Microphone to use voice.</string>
+    <string name="perm_continue">Continue</string>
+    <string name="perm_open_settings">Open settings</string>
+
+    <string name="settings_title">AI settings</string>
+    <string name="settings_intro">Helper AI works with any OpenAI-compatible chat API. Your key is stored only on this device.</string>
+    <string name="settings_key_label">API key</string>
+    <string name="settings_endpoint_label">Endpoint (https)</string>
+    <string name="settings_model_label">Model</string>
+    <string name="settings_endpoint_error">Endpoint must start with https://</string>
+    <string name="settings_model_error">Enter a model name</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
 </resources>

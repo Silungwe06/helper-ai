@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="24dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_intro"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <TextView style="@style/SettingsLabel" android:text="@string/settings_key_label" />
+        <EditText
+            android:id="@+id/settingsApiKey"
+            style="@style/SettingsField"
+            android:importantForAutofill="no"
+            android:inputType="textPassword" />
+
+        <TextView style="@style/SettingsLabel" android:text="@string/settings_endpoint_label" />
+        <EditText
+            android:id="@+id/settingsEndpoint"
+            style="@style/SettingsField"
+            android:importantForAutofill="no"
+            android:inputType="textUri" />
+
+        <TextView style="@style/SettingsLabel" android:text="@string/settings_model_label" />
+        <EditText
+            android:id="@+id/settingsModel"
+            style="@style/SettingsField"
+            android:importantForAutofill="no"
+            android:inputType="text" />
+    </LinearLayout>
+</ScrollView>
