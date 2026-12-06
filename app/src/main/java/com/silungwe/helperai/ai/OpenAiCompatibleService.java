@@ -90,7 +90,9 @@ public class OpenAiCompatibleService implements AIService {
             return;
         }
 
+        String profile = settings.getUserProfile();
         final String system = settings.getSystemPrompt()
+                + (profile.isEmpty() ? "" : " What the user wants you to remember about them: " + profile)
                 + " Current date and time on the device: "
                 + DateFormat.getDateTimeInstance().format(new Date()) + ".";
 

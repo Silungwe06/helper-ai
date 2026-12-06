@@ -44,6 +44,11 @@
     <string name="settings_intro">Pick a provider and paste its free API key. If a model fails, Helper AI tries the next one. Your key is stored only on this device.</string>
     <string name="settings_key_label">API key</string>
     <string name="settings_endpoint_label">Endpoint (https)</string>
+    <string name="settings_prompt_label">How the assistant should behave (leave empty for the default)</string>
+    <string name="settings_profile_label">Things to remember about me (sent to the AI with every question)</string>
+    <string name="settings_profile_hint">For example: I live in Kitwe. I run a web business. Keep answers short.</string>
+    <string name="settings_clear_memory">Clear saved conversation</string>
+    <string name="memory_cleared">Saved conversation cleared</string>
     <string name="settings_provider_label">Provider (tap to change)</string>
     <string name="settings_model_label">Models, tried in order (comma separated)</string>
     <string name="settings_endpoint_error">Endpoint must start with https://</string>

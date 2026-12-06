@@ -75,3 +75,22 @@ is rejected and hidden from history and never reaches the AI; no automatic retri
 "Continue HELPER AI (github.com/Silungwe06/helper-ai). Read HANDOVER.md. First confirm the GitHub Actions build for v0.5.0 is green and fix any
 errors in app/src/main/java/com/silungwe/helperai/momo. Then refine the Airtel USSD flow from real 'ussd log' output. Never weaken the PIN-stop rules.
 Ask me for a NEW fine-grained token limited to the repo."
+
+
+## v0.6.0 – balance check, in-place updates, saved memory
+**Install-over-update fixed.** CI used to sign every build with a new random debug key, so Android refused to update (signature
+mismatch). Builds are now signed with a fixed key (`app/helper-ai-stable.keystore`, committed to this PRIVATE repo; debug-grade
+security, not for Play Store) and `versionCode = 100 + GITHUB_RUN_NUMBER` always rises. **One last uninstall is needed** when moving
+from any older build to v0.6.0 (this wipes app settings, so re-enter the API key); after that, installing over works.
+Cert SHA-256: 95:B3:9F:6A:39:DB:05:79:2C:1D:24:13:4C:56:71:CD:15:17:E7:76:8C:90:CE:E2:6D:C1:A3:E4:CC:6D:F5:54.
+
+**Balance check (Airtel).** Say "check my balance". Path from screenshots: main menu "Account/PIN" -> "Check Balance" -> PIN prompt.
+Menu items are matched by label. At the PIN prompt automation only waits; the user types the PIN. Unlike payments, the service then keeps
+reading ONLY a result screen with no input field (input fields are never read), and speaks/shows the balance. The balance reply is flagged
+`sensitive`: kept out of AI history and out of saved memory. Files: momo/MobileMoneyManager (balanceMode, onBalanceScreen),
+AirtelMoneyProvider.decideBalance, UssdScreenParser.extractBalance, TransactionIntentParser.isBalanceRequest, BalanceFlowTest.
+UNTESTED on the phone: the result screen's wording, and whether the Spark 20 dialog is read by the service.
+
+**App memory.** `conversation/ConversationStore` saves the last 40 messages (not errors, not sensitive, not hidden PIN-like text) to
+`files/conversation.json`, restored on launch, cleared by "Clear saved conversation" in Settings or the "clear" command. Settings also has an
+editable system prompt (empty = default) and "Things to remember about me" (max 600 chars, sent to the AI with every question).

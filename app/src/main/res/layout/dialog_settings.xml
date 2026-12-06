@@ -52,6 +52,30 @@
             android:importantForAutofill="no"
             android:inputType="text" />
 
+        <TextView style="@style/SettingsLabel" android:text="@string/settings_prompt_label" />
+        <EditText
+            android:id="@+id/settingsPrompt"
+            style="@style/SettingsField"
+            android:gravity="top|start"
+            android:importantForAutofill="no"
+            android:inputType="textMultiLine|textCapSentences"
+            android:minLines="3" />
+
+        <TextView style="@style/SettingsLabel" android:text="@string/settings_profile_label" />
+        <EditText
+            android:id="@+id/settingsProfile"
+            style="@style/SettingsField"
+            android:gravity="top|start"
+            android:hint="@string/settings_profile_hint"
+            android:importantForAutofill="no"
+            android:inputType="textMultiLine|textCapSentences"
+            android:maxLength="600"
+            android:minLines="2" />
+        <TextView
+            android:id="@+id/clearMemoryButton"
+            style="@style/SuggestionChip"
+            android:text="@string/settings_clear_memory" />
+
         <TextView style="@style/SettingsLabel" android:text="@string/settings_speech_label" />
         <TextView
             android:id="@+id/packButton"

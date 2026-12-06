@@ -28,6 +28,8 @@ public class AssistantSettings {
     private static final String KEY_VOICE = "voice_enabled";
     private static final String KEY_HANDS_FREE = "hands_free";
     private static final String KEY_SYSTEM_PROMPT = "system_prompt";
+    private static final String KEY_USER_PROFILE = "user_profile";
+    private static final int PROFILE_LIMIT = 600;
 
     private final SharedPreferences prefs;
 
@@ -103,6 +105,26 @@ public class AssistantSettings {
     public String getSystemPrompt() {
         String p = prefs.getString(KEY_SYSTEM_PROMPT, "");
         return p.trim().isEmpty() ? DEFAULT_SYSTEM_PROMPT : p.trim();
+    }
+
+    /** The text the user typed, or "" when the default prompt is in use. */
+    public String getSystemPromptRaw() {
+        return prefs.getString(KEY_SYSTEM_PROMPT, "");
+    }
+
+    public void setSystemPrompt(String prompt) {
+        prefs.edit().putString(KEY_SYSTEM_PROMPT, prompt == null ? "" : prompt.trim()).apply();
+    }
+
+    /** "Things to remember about me": sent to the AI with every question, so it is kept short. */
+    public String getUserProfile() {
+        return prefs.getString(KEY_USER_PROFILE, "").trim();
+    }
+
+    public void setUserProfile(String profile) {
+        String p = profile == null ? "" : profile.trim();
+        if (p.length() > PROFILE_LIMIT) p = p.substring(0, PROFILE_LIMIT);
+        prefs.edit().putString(KEY_USER_PROFILE, p).apply();
     }
 
     // ------------------------------------------------------------ voice

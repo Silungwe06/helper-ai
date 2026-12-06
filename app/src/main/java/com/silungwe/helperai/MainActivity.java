@@ -32,6 +32,7 @@ import com.silungwe.helperai.ai.ProviderPresets;
 import com.silungwe.helperai.assistant.AssistantEngine;
 import com.silungwe.helperai.assistant.AssistantResponse;
 import com.silungwe.helperai.conversation.ConversationManager;
+import com.silungwe.helperai.conversation.ConversationStore;
 import com.silungwe.helperai.conversation.Message;
 import com.silungwe.helperai.momo.MobileMoneyManager;
 import com.silungwe.helperai.offline.OfflinePackDialog;
@@ -97,6 +98,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean started;
     private Intent pendingIntent;
 
+    private ConversationStore store;
+
     // Streaming reply state (main thread only)
     private Message streamMessage;
     private final StringBuilder streamText = new StringBuilder();
@@ -111,6 +114,7 @@ public class MainActivity extends AppCompatActivity {
         settings = new AssistantSettings(this);
         permissions = new PermissionManager(this);
         conversation = new ConversationManager();
+        store = new ConversationStore(this);
         voice = new VoiceRecognitionManager(this);
         audioFocus = new AudioFocusHelper(this);
         speech = new SpeechOutputManager(this);
@@ -118,6 +122,7 @@ public class MainActivity extends AppCompatActivity {
 
         bindViews();
         setupConversationList();
+        restoreMemory();
         setupListeners();
 
         voice.setListener(voiceListener);
@@ -175,11 +180,24 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onCleared() {
+                store.clear();
                 adapter.reset();
                 updateEmptyState();
             }
         });
         updateEmptyState();
+    }
+
+    /** Brings back the saved conversation from the last run. */
+    private void restoreMemory() {
+        for (Message saved : store.load()) {
+            Message added = conversation.add(saved.getRole(), saved.getText());
+            added.setModelLabel(saved.getModelLabel());
+        }
+    }
+
+    private void saveMemory() {
+        if (store != null && conversation != null) store.save(conversation.getMessages());
     }
 
     private void setupListeners() {
@@ -300,6 +318,7 @@ public class MainActivity extends AppCompatActivity {
         pendingIntent = null;
         transcriptText.setText("");
         if (uiState == UiState.LISTENING || uiState == UiState.SPEAKING) setState(UiState.IDLE);
+        saveMemory();
         super.onStop();
     }
 
@@ -572,6 +591,7 @@ public class MainActivity extends AppCompatActivity {
         streamMessage.setModelLabel(modelLabel);
         conversation.notifyChanged(streamMessage);
         pendingIntent = null;
+        saveMemory();
         boolean wasSpeaking = streamSpeaking;
         streamMessage = null;
         streamSpeaking = false;
@@ -630,6 +650,7 @@ public class MainActivity extends AppCompatActivity {
             errorStreak = 0;
         }
         pendingIntent = started ? response.followUpIntent : null;
+        saveMemory();
         speakText(response.spokenText != null ? response.spokenText : response.text);
         if (response.permissionsNeeded != null && started) {
             androidx.core.app.ActivityCompat.requestPermissions(this, response.permissionsNeeded,
@@ -856,6 +877,19 @@ public class MainActivity extends AppCompatActivity {
         final EditText key = view.findViewById(R.id.settingsApiKey);
         final EditText endpoint = view.findViewById(R.id.settingsEndpoint);
         final EditText model = view.findViewById(R.id.settingsModel);
+        final EditText promptField = view.findViewById(R.id.settingsPrompt);
+        final EditText profileField = view.findViewById(R.id.settingsProfile);
+        promptField.setHint(AssistantSettings.DEFAULT_SYSTEM_PROMPT);
+        promptField.setText(settings.getSystemPromptRaw());
+        profileField.setText(settings.getUserProfile());
+        view.findViewById(R.id.clearMemoryButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                conversation.clear();
+                android.widget.Toast.makeText(MainActivity.this, R.string.memory_cleared,
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
         final String[] currentProvider = {settings.getProviderId()};
         loadProviderFields(currentProvider[0], providerButton, providerNote, key, endpoint, model);
         providerButton.setOnClickListener(new View.OnClickListener() {
@@ -922,6 +956,8 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             settings.saveProvider(currentProvider[0], key.getText().toString().trim(), ep, m);
+            settings.setSystemPrompt(promptField.getText().toString());
+            settings.setUserProfile(profileField.getText().toString());
             updateAiStatus();
             dialog.dismiss();
         }));
