@@ -12,9 +12,9 @@
     <string name="status_cancelled">Cancelled</string>
     <string name="status_mic_denied">Microphone permission is needed for voice. You can still type.</string>
 
-    <string name="ai_status_basic">Basic mode · add API key in Settings</string>
-    <string name="ai_status_offline">Offline · AI unavailable</string>
-    <string name="ai_status_ready">AI connected · %1$s</string>
+    <string name="ai_status_basic">Basic mode · add a free API key in Settings</string>
+    <string name="ai_status_offline">Offline · local commands only</string>
+    <string name="ai_status_ready">Cloud connected · %1$s</string>
 
     <string name="empty_title">How can I help?</string>
     <string name="empty_subtitle">Tap the microphone and speak, or type below.</string>
@@ -41,12 +41,13 @@
     <string name="perm_open_settings">Open settings</string>
 
     <string name="settings_title">AI settings</string>
-    <string name="settings_intro">Helper AI works with any OpenAI-compatible chat API. Your key is stored only on this device.</string>
+    <string name="settings_intro">Pick a provider and paste its free API key. If a model fails, Helper AI tries the next one. Your key is stored only on this device.</string>
     <string name="settings_key_label">API key</string>
     <string name="settings_endpoint_label">Endpoint (https)</string>
-    <string name="settings_model_label">Model</string>
+    <string name="settings_provider_label">Provider (tap to change)</string>
+    <string name="settings_model_label">Models, tried in order (comma separated)</string>
     <string name="settings_endpoint_error">Endpoint must start with https://</string>
-    <string name="settings_model_error">Enter a model name</string>
+    <string name="settings_model_error">Enter at least one model name</string>
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
 

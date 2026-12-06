@@ -25,8 +25,10 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.SimpleItemAnimator;
 
 import com.silungwe.helperai.ai.OpenAiCompatibleService;
+import com.silungwe.helperai.ai.ProviderPresets;
 import com.silungwe.helperai.assistant.AssistantEngine;
 import com.silungwe.helperai.assistant.AssistantResponse;
 import com.silungwe.helperai.conversation.ConversationManager;
@@ -51,7 +53,7 @@ public class MainActivity extends AppCompatActivity {
 
     private enum UiState { IDLE, LISTENING, THINKING, SPEAKING }
 
-    private static final int HISTORY_LIMIT = 12;
+    private static final int HISTORY_LIMIT = 8;
     /** Greeting plays once per process, never on resume or rotation. */
     private static boolean greeted;
 
@@ -92,6 +94,12 @@ public class MainActivity extends AppCompatActivity {
     private UiState uiState = UiState.IDLE;
     private boolean started;
     private Intent pendingIntent;
+
+    // Streaming reply state (main thread only)
+    private Message streamMessage;
+    private final StringBuilder streamText = new StringBuilder();
+    private final StringBuilder sentenceBuf = new StringBuilder();
+    private boolean streamSpeaking;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -145,12 +153,21 @@ public class MainActivity extends AppCompatActivity {
         lm.setStackFromEnd(true);
         messageList.setLayoutManager(lm);
         messageList.setAdapter(adapter);
+        if (messageList.getItemAnimator() instanceof SimpleItemAnimator) {
+            ((SimpleItemAnimator) messageList.getItemAnimator()).setSupportsChangeAnimations(false);
+        }
         conversation.setListener(new ConversationManager.Listener() {
             @Override
             public void onMessageAdded(int index) {
                 adapter.notifyItemInserted(index);
                 messageList.smoothScrollToPosition(index);
                 updateEmptyState();
+            }
+
+            @Override
+            public void onMessageChanged(int index) {
+                adapter.notifyItemChanged(index);
+                messageList.scrollToPosition(index);
             }
 
             @Override
@@ -318,6 +335,8 @@ public class MainActivity extends AppCompatActivity {
                 break;
             case SPEAKING:
                 speech.stop();
+                engine.cancel();
+                resetStreamState();
                 pendingIntent = null;
                 hfActive = settings.isHandsFree();
                 errorStreak = 0;
@@ -469,6 +488,7 @@ public class MainActivity extends AppCompatActivity {
         voice.cancel();
         speech.stop();
         engine.cancel();
+        resetStreamState();
         pendingIntent = null;
         transcriptText.setText("");
     }
@@ -478,12 +498,113 @@ public class MainActivity extends AppCompatActivity {
         if (trimmed.isEmpty()) return;
         conversation.add(Message.Role.USER, trimmed);
         setState(UiState.THINKING);
+        resetStreamState();
         engine.process(trimmed, conversation.recentForModel(HISTORY_LIMIT), new AssistantEngine.Callback() {
             @Override
             public void onResponse(AssistantResponse response) {
                 handleResponse(response);
             }
+
+            @Override
+            public void onStreamDelta(String delta) {
+                handleStreamDelta(delta);
+            }
+
+            @Override
+            public void onStreamDone(String fullText, String modelLabel) {
+                handleStreamDone(fullText, modelLabel);
+            }
         });
+    }
+
+    // ---------------------------------------------------------------- streaming reply
+
+    private void resetStreamState() {
+        streamMessage = null;
+        streamSpeaking = false;
+        streamText.setLength(0);
+        sentenceBuf.setLength(0);
+    }
+
+    private void handleStreamDelta(String delta) {
+        if (isFinishing() || isDestroyed() || delta == null || delta.isEmpty()) return;
+        streamText.append(delta);
+        if (streamMessage == null) {
+            streamMessage = conversation.add(Message.Role.ASSISTANT, streamText.toString());
+            streamSpeaking = started && settings.isVoiceEnabled() && speech.isAvailable();
+            if (streamSpeaking) {
+                setState(UiState.SPEAKING);
+                speech.beginStream(new SpeechOutputManager.Callback() {
+                    @Override
+                    public void onFinished() {
+                        onSpeechFinished();
+                    }
+                });
+            }
+        } else {
+            streamMessage.setText(streamText.toString());
+            conversation.notifyChanged(streamMessage);
+        }
+        if (streamSpeaking) {
+            sentenceBuf.append(delta);
+            drainSentences(false);
+        }
+    }
+
+    private void handleStreamDone(String fullText, String modelLabel) {
+        if (isFinishing() || isDestroyed()) return;
+        errorStreak = 0;
+        if (streamMessage == null) {
+            // Nothing was streamed; show and speak the whole answer at once.
+            handleResponse(AssistantResponse.reply(fullText));
+            return;
+        }
+        streamMessage.setText(fullText);
+        streamMessage.setModelLabel(modelLabel);
+        conversation.notifyChanged(streamMessage);
+        pendingIntent = null;
+        boolean wasSpeaking = streamSpeaking;
+        streamMessage = null;
+        streamSpeaking = false;
+        if (wasSpeaking) {
+            drainSentences(true);
+            speech.endStream();
+        } else {
+            onSpeechFinished();
+        }
+    }
+
+    /** Sends every finished sentence in the buffer to the speech queue. */
+    private void drainSentences(boolean flush) {
+        while (true) {
+            int cut = findSentenceEnd(sentenceBuf);
+            if (cut < 0) break;
+            String piece = sentenceBuf.substring(0, cut);
+            sentenceBuf.delete(0, cut);
+            speech.enqueueStream(piece);
+        }
+        if (flush) {
+            if (sentenceBuf.toString().trim().length() > 0) speech.enqueueStream(sentenceBuf.toString());
+            sentenceBuf.setLength(0);
+        }
+    }
+
+    /** Index just after the first complete sentence in {@code s}, or -1 when there is none yet. */
+    private static int findSentenceEnd(CharSequence s) {
+        int n = s.length();
+        for (int i = 0; i < n; i++) {
+            char c = s.charAt(i);
+            if (c == '\n') return i + 1;
+            if ((c == '.' || c == '!' || c == '?') && i + 1 < n && Character.isWhitespace(s.charAt(i + 1))) {
+                return i + 2;
+            }
+        }
+        if (n > 180) {
+            for (int i = 160; i > 40; i--) {
+                if (s.charAt(i) == ' ') return i + 1;
+            }
+        }
+        return -1;
     }
 
     private void handleResponse(AssistantResponse response) {
@@ -688,7 +809,7 @@ public class MainActivity extends AppCompatActivity {
             text = getString(R.string.ai_status_offline);
         } else {
             color = R.color.success;
-            text = getString(R.string.ai_status_ready, settings.getModel());
+            text = getString(R.string.ai_status_ready, settings.getPrimaryModel());
         }
         aiStatusText.setText(text);
         statusDot.setBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(this, color)));
@@ -698,12 +819,28 @@ public class MainActivity extends AppCompatActivity {
 
     private void showSettingsDialog() {
         View view = getLayoutInflater().inflate(R.layout.dialog_settings, null);
+        final TextView providerButton = view.findViewById(R.id.settingsProvider);
+        final TextView providerNote = view.findViewById(R.id.settingsProviderNote);
         final EditText key = view.findViewById(R.id.settingsApiKey);
         final EditText endpoint = view.findViewById(R.id.settingsEndpoint);
         final EditText model = view.findViewById(R.id.settingsModel);
-        key.setText(settings.getApiKey());
-        endpoint.setText(settings.getEndpoint());
-        model.setText(settings.getModel());
+        final String[] currentProvider = {settings.getProviderId()};
+        loadProviderFields(currentProvider[0], providerButton, providerNote, key, endpoint, model);
+        providerButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final ProviderPresets.Preset[] all = ProviderPresets.all();
+                String[] names = new String[all.length];
+                for (int i = 0; i < all.length; i++) names[i] = all[i].name;
+                new AlertDialog.Builder(MainActivity.this, R.style.HelperDialog)
+                        .setTitle(R.string.settings_provider_label)
+                        .setItems(names, (d, which) -> {
+                            currentProvider[0] = all[which].id;
+                            loadProviderFields(currentProvider[0], providerButton, providerNote, key, endpoint, model);
+                        })
+                        .show();
+            }
+        });
         view.findViewById(R.id.packButton).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -748,14 +885,24 @@ public class MainActivity extends AppCompatActivity {
                 endpoint.setError(getString(R.string.settings_endpoint_error));
                 return;
             }
-            if (m.isEmpty()) {
+            if (ProviderPresets.splitModels(m).isEmpty()) {
                 model.setError(getString(R.string.settings_model_error));
                 return;
             }
-            settings.save(key.getText().toString().trim(), ep, m);
+            settings.saveProvider(currentProvider[0], key.getText().toString().trim(), ep, m);
             updateAiStatus();
             dialog.dismiss();
         }));
         dialog.show();
+    }
+
+    private void loadProviderFields(String providerId, TextView button, TextView note,
+                                    EditText key, EditText endpoint, EditText models) {
+        ProviderPresets.Preset preset = ProviderPresets.find(providerId);
+        button.setText(preset.name);
+        note.setText(preset.note);
+        key.setText(settings.getApiKey(providerId));
+        endpoint.setText(settings.getEndpoint(providerId));
+        models.setText(settings.getModels(providerId));
     }
 }

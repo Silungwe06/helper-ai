@@ -3,20 +3,31 @@ package com.silungwe.helperai.settings;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.silungwe.helperai.ai.ProviderPresets;
+
+import java.util.List;
+
 /**
- * User-configurable settings. The API key is entered by the user at runtime and is
+ * User-configurable settings. API keys are entered by the user at runtime and are
  * never compiled into the app. Stored in app-private storage (backups are disabled).
+ * Each provider keeps its own key, endpoint and model list so that backup providers
+ * with a saved key can be used when the main one fails.
  */
 public class AssistantSettings {
-    public static final String DEFAULT_ENDPOINT = "https://api.openai.com/v1/chat/completions";
-    public static final String DEFAULT_MODEL = "gpt-4o-mini";
+    public static final String DEFAULT_SYSTEM_PROMPT =
+            "You are Helper AI, a voice assistant on an Android phone. Replies are spoken aloud: "
+                    + "plain text, short, no markdown, no lists unless asked. "
+                    + "The user is in Zambia; prefer Zambian kwacha (ZMW), metric units and local context when relevant.";
 
     private static final String PREFS = "helper_ai_settings";
+    // "custom" provider keeps the legacy key names so older installs keep working.
     private static final String KEY_API_KEY = "api_key";
     private static final String KEY_ENDPOINT = "endpoint";
     private static final String KEY_MODEL = "model";
+    private static final String KEY_PROVIDER = "provider";
     private static final String KEY_VOICE = "voice_enabled";
     private static final String KEY_HANDS_FREE = "hands_free";
+    private static final String KEY_SYSTEM_PROMPT = "system_prompt";
 
     private final SharedPreferences prefs;
 
@@ -24,20 +35,80 @@ public class AssistantSettings {
         prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    public String getApiKey() { return prefs.getString(KEY_API_KEY, ""); }
-    public String getEndpoint() { return prefs.getString(KEY_ENDPOINT, DEFAULT_ENDPOINT); }
-    public String getModel() { return prefs.getString(KEY_MODEL, DEFAULT_MODEL); }
-    public boolean isVoiceEnabled() { return prefs.getBoolean(KEY_VOICE, true); }
-    public boolean isHandsFree() { return prefs.getBoolean(KEY_HANDS_FREE, false); }
-    public boolean isAiConfigured() { return !getApiKey().trim().isEmpty(); }
+    // ------------------------------------------------------------ providers
 
-    public void save(String apiKey, String endpoint, String model) {
+    public String getProviderId() {
+        String id = prefs.getString(KEY_PROVIDER, null);
+        if (id != null) return id;
+        // Installs from before presets existed that already saved a key stay on "custom".
+        if (!prefs.getString(KEY_API_KEY, "").isEmpty()) return ProviderPresets.CUSTOM;
+        return ProviderPresets.DEFAULT_ID;
+    }
+
+    public String getApiKey(String providerId) {
+        return prefs.getString(ProviderPresets.CUSTOM.equals(providerId)
+                ? KEY_API_KEY : KEY_API_KEY + "_" + providerId, "");
+    }
+
+    public String getEndpoint(String providerId) {
+        String def = ProviderPresets.find(providerId).endpoint;
+        return prefs.getString(ProviderPresets.CUSTOM.equals(providerId)
+                ? KEY_ENDPOINT : KEY_ENDPOINT + "_" + providerId, def);
+    }
+
+    /** Comma separated model names, tried in order. */
+    public String getModels(String providerId) {
+        String def = ProviderPresets.find(providerId).models;
+        return prefs.getString(ProviderPresets.CUSTOM.equals(providerId)
+                ? KEY_MODEL : "models_" + providerId, def);
+    }
+
+    /** Saves the settings of one provider and makes it the active (first-tried) one. */
+    public void saveProvider(String providerId, String apiKey, String endpoint, String models) {
+        boolean custom = ProviderPresets.CUSTOM.equals(providerId);
         prefs.edit()
-                .putString(KEY_API_KEY, apiKey)
-                .putString(KEY_ENDPOINT, endpoint)
-                .putString(KEY_MODEL, model)
+                .putString(KEY_PROVIDER, providerId)
+                .putString(custom ? KEY_API_KEY : KEY_API_KEY + "_" + providerId, apiKey)
+                .putString(custom ? KEY_ENDPOINT : KEY_ENDPOINT + "_" + providerId, endpoint)
+                .putString(custom ? KEY_MODEL : "models_" + providerId, models)
                 .apply();
     }
+
+    /** True when at least one provider has an API key. */
+    public boolean isAiConfigured() {
+        for (ProviderPresets.Preset p : ProviderPresets.all()) {
+            if (!getApiKey(p.id).trim().isEmpty()) return true;
+        }
+        return false;
+    }
+
+    /** First model of the active provider (or of the first configured one), for the status line. */
+    public String getPrimaryModel() {
+        String active = getProviderId();
+        String model = firstModel(active);
+        if (!getApiKey(active).trim().isEmpty() && !model.isEmpty()) return model;
+        for (ProviderPresets.Preset p : ProviderPresets.all()) {
+            if (!getApiKey(p.id).trim().isEmpty() && !firstModel(p.id).isEmpty()) return firstModel(p.id);
+        }
+        return model;
+    }
+
+    private String firstModel(String providerId) {
+        List<String> models = ProviderPresets.splitModels(getModels(providerId));
+        return models.isEmpty() ? "" : models.get(0);
+    }
+
+    // ------------------------------------------------------------ prompt
+
+    public String getSystemPrompt() {
+        String p = prefs.getString(KEY_SYSTEM_PROMPT, "");
+        return p.trim().isEmpty() ? DEFAULT_SYSTEM_PROMPT : p.trim();
+    }
+
+    // ------------------------------------------------------------ voice
+
+    public boolean isVoiceEnabled() { return prefs.getBoolean(KEY_VOICE, true); }
+    public boolean isHandsFree() { return prefs.getBoolean(KEY_HANDS_FREE, false); }
 
     public void setHandsFree(boolean enabled) {
         prefs.edit().putBoolean(KEY_HANDS_FREE, enabled).apply();

@@ -19,23 +19,44 @@ import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * AIService for any OpenAI-compatible chat-completions endpoint (OpenAI, OpenRouter,
- * Groq, Together, local gateways, ...). Endpoint, model and key come from AssistantSettings.
+ * AIService for any OpenAI-compatible chat-completions endpoint (Groq, Gemini, OpenRouter,
+ * OpenAI, ...). Streams the reply (SSE) and automatically tries backup models when one fails.
+ * Endpoints, models and keys come from AssistantSettings; nothing is hardcoded.
  */
 public class OpenAiCompatibleService implements AIService {
 
-    private static final String SYSTEM_PROMPT =
-            "You are Helper AI, a personal voice assistant running on an Android phone. "
-                    + "Your replies are spoken aloud, so answer in short, natural sentences of plain text. "
-                    + "Do not use markdown, bullet lists, emojis or URLs unless the user asks for them. "
-                    + "Be direct, friendly and accurate. If you are unsure, say so.";
+    private static final int MAX_TOKENS = 300;
+    private static final int MAX_ATTEMPTS = 3;
+    private static final int CONNECT_TIMEOUT_MS = 10000;
+    private static final int READ_TIMEOUT_MS = 20000;
+
+    /** One model on one provider. */
+    private static final class Target {
+        final String providerName;
+        final String endpoint;
+        final String apiKey;
+        final String model;
+
+        Target(String providerName, String endpoint, String apiKey, String model) {
+            this.providerName = providerName;
+            this.endpoint = endpoint;
+            this.apiKey = apiKey;
+            this.model = model;
+        }
+
+        String label() {
+            return providerName + " \u00b7 " + model;
+        }
+    }
 
     private final Context context;
     private final AssistantSettings settings;
@@ -50,44 +71,33 @@ public class OpenAiCompatibleService implements AIService {
 
     @Override
     public boolean isConfigured() {
-        return settings.isAiConfigured();
+        return !buildChain().isEmpty();
     }
 
     @Override
-    public void generateReply(final List<Message> history, final Callback callback) {
+    public void streamReply(final List<Message> history, final StreamCallback callback) {
         final int myGeneration = generation.incrementAndGet();
+        final List<Target> chain = buildChain();
 
-        if (!isConfigured()) {
+        if (chain.isEmpty()) {
             callback.onError(new AIException(AIException.Type.NOT_CONFIGURED,
-                    "AI is not set up yet. Add your API key in Settings."));
+                    "AI is not set up yet. Add a free API key in Settings."));
             return;
         }
         if (!NetworkUtils.isOnline(context)) {
             callback.onError(new AIException(AIException.Type.NO_NETWORK,
-                    "I can't reach the internet right now. Check your connection and try again."));
+                    "I can't reach the internet right now."));
             return;
         }
 
-        final String endpoint = settings.getEndpoint().trim();
-        final String apiKey = settings.getApiKey().trim();
-        final String model = settings.getModel().trim();
+        final String system = settings.getSystemPrompt()
+                + " Current date and time on the device: "
+                + DateFormat.getDateTimeInstance().format(new Date()) + ".";
 
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                try {
-                    String reply = request(endpoint, apiKey, model, history);
-                    if (generation.get() == myGeneration) callback.onSuccess(reply);
-                } catch (AIException e) {
-                    if (generation.get() == myGeneration && e.getType() != AIException.Type.CANCELLED) {
-                        callback.onError(e);
-                    }
-                } catch (Exception e) {
-                    if (generation.get() == myGeneration) {
-                        callback.onError(new AIException(AIException.Type.UNKNOWN,
-                                "Something went wrong while contacting the AI service.", e));
-                    }
-                }
+                runChain(myGeneration, chain, system, history, callback);
             }
         });
     }
@@ -99,28 +109,124 @@ public class OpenAiCompatibleService implements AIService {
         if (c != null) c.disconnect();
     }
 
-    private String request(String endpoint, String apiKey, String model, List<Message> history)
-            throws AIException {
+    // ------------------------------------------------------------ fallback chain
+
+    /** Active provider's first two models, then the first model of every other provider with a key. */
+    private List<Target> buildChain() {
+        List<Target> chain = new ArrayList<>();
+        String active = settings.getProviderId();
+        List<Target> activeTargets = targetsFor(active);
+        List<Target> others = new ArrayList<>();
+        for (ProviderPresets.Preset p : ProviderPresets.all()) {
+            if (p.id.equals(active)) continue;
+            List<Target> ts = targetsFor(p.id);
+            if (!ts.isEmpty()) others.add(ts.get(0));
+        }
+        for (int i = 0; i < activeTargets.size() && chain.size() < 2; i++) {
+            chain.add(activeTargets.get(i));
+        }
+        for (Target t : others) {
+            if (chain.size() < MAX_ATTEMPTS) chain.add(t);
+        }
+        for (int i = 2; i < activeTargets.size() && chain.size() < MAX_ATTEMPTS; i++) {
+            chain.add(activeTargets.get(i));
+        }
+        return chain;
+    }
+
+    private List<Target> targetsFor(String providerId) {
+        List<Target> out = new ArrayList<>();
+        String key = settings.getApiKey(providerId).trim();
+        String endpoint = settings.getEndpoint(providerId).trim();
+        if (key.isEmpty() || !endpoint.startsWith("https://")) return out;
+        String name = ProviderPresets.find(providerId).name;
+        int paren = name.indexOf(" (");
+        if (paren > 0) name = name.substring(0, paren);
+        for (String model : ProviderPresets.splitModels(settings.getModels(providerId))) {
+            out.add(new Target(name, endpoint, key, model));
+        }
+        return out;
+    }
+
+    private void runChain(int myGeneration, List<Target> chain, String system,
+                          List<Message> history, StreamCallback callback) {
+        AIException first = null;
+        int attempts = 0;
+        for (int i = 0; i < chain.size(); i++) {
+            if (generation.get() != myGeneration) return;
+            Target target = chain.get(i);
+            StringBuilder reply = new StringBuilder();
+            attempts++;
+            try {
+                requestOnce(target, system, history, myGeneration, reply, callback);
+                if (generation.get() != myGeneration) return;
+                String full = reply.toString().trim();
+                if (full.isEmpty()) {
+                    throw new AIException(AIException.Type.BAD_RESPONSE,
+                            "The AI service returned an empty answer.");
+                }
+                callback.onComplete(full, target.label());
+                return;
+            } catch (AIException e) {
+                if (generation.get() != myGeneration || e.getType() == AIException.Type.CANCELLED) return;
+                if (reply.length() > 0) {
+                    // Part of the answer was already shown and spoken: keep it instead of starting over.
+                    callback.onComplete(reply.toString().trim(), target.label());
+                    return;
+                }
+                if (first == null) first = e;
+                if (e.getType() == AIException.Type.NO_NETWORK) break;
+                if (i + 1 < chain.size()) {
+                    try {
+                        Thread.sleep(300L * (i + 1));
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }
+        }
+        if (generation.get() != myGeneration) return;
+        if (first == null) {
+            first = new AIException(AIException.Type.UNKNOWN,
+                    "Something went wrong while contacting the AI service.");
+        }
+        String message = first.getUserMessage();
+        if (attempts > 1 && first.getType() != AIException.Type.NO_NETWORK) {
+            message = message + " I also tried " + (attempts - 1)
+                    + (attempts - 1 == 1 ? " backup model." : " backup models.");
+        }
+        callback.onError(new AIException(first.getType(), message));
+    }
+
+    // ------------------------------------------------------------ one request
+
+    private void requestOnce(Target target, String system, List<Message> history, int myGeneration,
+                             StringBuilder reply, StreamCallback callback) throws AIException {
         HttpURLConnection conn = null;
         try {
             JSONArray messages = new JSONArray();
-            String now = DateFormat.getDateTimeInstance().format(new Date());
-            messages.put(new JSONObject().put("role", "system")
-                    .put("content", SYSTEM_PROMPT + " Current date and time on the device: " + now + "."));
+            messages.put(new JSONObject().put("role", "system").put("content", system));
             for (Message m : history) {
+                if (m.getText() == null || m.getText().trim().isEmpty()) continue;
                 String role = m.getRole() == Message.Role.USER ? "user" : "assistant";
                 messages.put(new JSONObject().put("role", role).put("content", m.getText()));
             }
-            JSONObject body = new JSONObject().put("model", model).put("messages", messages);
+            JSONObject body = new JSONObject()
+                    .put("model", target.model)
+                    .put("messages", messages)
+                    .put("max_tokens", MAX_TOKENS)
+                    .put("stream", true);
 
-            conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn = (HttpURLConnection) new URL(target.endpoint).openConnection();
             activeConnection = conn;
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(60000);
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            conn.setRequestProperty("Accept", "text/event-stream, application/json");
+            conn.setRequestProperty("Authorization", "Bearer " + target.apiKey);
 
             byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
             try (OutputStream out = conn.getOutputStream()) {
@@ -128,20 +234,30 @@ public class OpenAiCompatibleService implements AIService {
             }
 
             int code = conn.getResponseCode();
-            String response = readAll(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
-
-            if (code >= 200 && code < 300) {
-                return parseReply(response);
+            if (code < 200 || code >= 300) {
+                throw mapHttpError(code, readAll(conn.getErrorStream()), target);
             }
-            throw mapHttpError(code, response);
+
+            String contentType = conn.getContentType();
+            if (contentType != null && contentType.toLowerCase(Locale.US).contains("text/event-stream")) {
+                readStream(conn.getInputStream(), myGeneration, reply, callback);
+            } else {
+                // The provider ignored "stream": deliver the whole answer as one piece.
+                String text = parseReply(readAll(conn.getInputStream()));
+                if (generation.get() != myGeneration) {
+                    throw new AIException(AIException.Type.CANCELLED, "Cancelled");
+                }
+                reply.append(text);
+                callback.onDelta(text);
+            }
         } catch (AIException e) {
             throw e;
         } catch (SocketTimeoutException e) {
             throw new AIException(AIException.Type.TIMEOUT,
-                    "The AI service took too long to respond. Please try again.", e);
+                    "The AI service took too long to respond.", e);
         } catch (IOException e) {
             throw new AIException(AIException.Type.NO_NETWORK,
-                    "I couldn't reach the AI service. Check your connection and try again.", e);
+                    "I couldn't reach the AI service. Check your connection.", e);
         } catch (Exception e) {
             throw new AIException(AIException.Type.UNKNOWN,
                     "Something went wrong while contacting the AI service.", e);
@@ -151,14 +267,59 @@ public class OpenAiCompatibleService implements AIService {
         }
     }
 
+    private void readStream(InputStream in, int myGeneration, StringBuilder reply,
+                            StreamCallback callback) throws IOException, AIException {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (generation.get() != myGeneration) {
+                    throw new AIException(AIException.Type.CANCELLED, "Cancelled");
+                }
+                line = line.trim();
+                if (!line.startsWith("data:")) continue;
+                String data = line.substring(5).trim();
+                if (data.isEmpty()) continue;
+                if (data.equals("[DONE]")) break;
+                String delta = extractDelta(data);
+                if (delta != null && !delta.isEmpty()) {
+                    reply.append(delta);
+                    callback.onDelta(delta);
+                }
+            }
+        }
+    }
+
+    private static String extractDelta(String data) throws AIException {
+        JSONObject root;
+        try {
+            root = new JSONObject(data);
+        } catch (Exception e) {
+            return null; // ignore a malformed chunk
+        }
+        if (root.optJSONObject("error") != null) {
+            throw new AIException(AIException.Type.SERVER,
+                    "The AI service stopped with an error.");
+        }
+        JSONArray choices = root.optJSONArray("choices");
+        if (choices == null || choices.length() == 0) return null;
+        JSONObject first = choices.optJSONObject(0);
+        if (first == null) return null;
+        JSONObject delta = first.optJSONObject("delta");
+        if (delta == null) return null;
+        Object content = delta.opt("content");
+        return (content instanceof String) ? (String) content : null;
+    }
+
     private static String parseReply(String json) throws AIException {
         try {
             JSONObject root = new JSONObject(json);
             JSONArray choices = root.getJSONArray("choices");
             String content = choices.getJSONObject(0).getJSONObject("message").getString("content");
             content = content.trim();
-            if (content.isEmpty()) throw new AIException(AIException.Type.BAD_RESPONSE,
-                    "The AI service returned an empty answer.");
+            if (content.isEmpty()) {
+                throw new AIException(AIException.Type.BAD_RESPONSE,
+                        "The AI service returned an empty answer.");
+            }
             return content;
         } catch (AIException e) {
             throw e;
@@ -168,27 +329,35 @@ public class OpenAiCompatibleService implements AIService {
         }
     }
 
-    private static AIException mapHttpError(int code, String body) {
+    private static AIException mapHttpError(int code, String body, Target target) {
         String detail = "";
         try {
             detail = new JSONObject(body).getJSONObject("error").optString("message", "");
         } catch (Exception ignored) {
         }
+        String lower = detail.toLowerCase(Locale.US);
         if (code == 401 || code == 403) {
             return new AIException(AIException.Type.AUTH,
-                    "The AI service rejected my API key. Please check it in Settings.");
+                    "The " + target.providerName + " key was rejected. Please check it in Settings.");
+        }
+        if (code == 404 || (code == 400 && lower.contains("model")
+                && (lower.contains("not found") || lower.contains("does not exist")
+                || lower.contains("decommissioned") || lower.contains("not supported")))) {
+            return new AIException(AIException.Type.MODEL_NOT_FOUND,
+                    "The model " + target.model + " isn't available on " + target.providerName
+                            + " any more. Change the model name in Settings.");
         }
         if (code == 429) {
             return new AIException(AIException.Type.RATE_LIMIT,
-                    "The AI service is busy or your usage limit was reached. Try again shortly.");
+                    "The free limit for " + target.providerName + " was reached or it is busy.");
         }
         if (code >= 500) {
             return new AIException(AIException.Type.SERVER,
-                    "The AI service is having problems right now. Please try again later.");
+                    target.providerName + " is having problems right now.");
         }
-        String msg = "The AI service returned an error (" + code + ")."
-                + (detail.isEmpty() ? "" : " " + detail);
-        return new AIException(AIException.Type.UNKNOWN, msg);
+        if (detail.length() > 120) detail = detail.substring(0, 120);
+        return new AIException(AIException.Type.UNKNOWN,
+                "The AI service returned an error (" + code + ")." + (detail.isEmpty() ? "" : " " + detail));
     }
 
     private static String readAll(InputStream in) throws IOException {

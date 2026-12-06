@@ -2,7 +2,7 @@ package com.silungwe.helperai.ai;
 
 /** Failure from an AI backend, carrying a message that is safe to show/speak to the user. */
 public class AIException extends Exception {
-    public enum Type { NOT_CONFIGURED, NO_NETWORK, TIMEOUT, AUTH, RATE_LIMIT, SERVER, BAD_RESPONSE, CANCELLED, UNKNOWN }
+    public enum Type { NOT_CONFIGURED, NO_NETWORK, TIMEOUT, AUTH, RATE_LIMIT, SERVER, MODEL_NOT_FOUND, BAD_RESPONSE, CANCELLED, UNKNOWN }
 
     private final Type type;
 

@@ -10,17 +10,23 @@ import java.util.List;
  */
 public interface AIService {
 
-    interface Callback {
-        void onSuccess(String reply);
+    interface StreamCallback {
+        /** A new piece of the reply text (may be called many times). */
+        void onDelta(String text);
+
+        /** The reply is finished. {@code fullText} is everything delivered so far, trimmed. */
+        void onComplete(String fullText, String modelLabel);
+
+        /** Nothing usable was received from any model. */
         void onError(AIException error);
     }
 
     /** True when the backend has everything it needs (e.g. an API key) to answer. */
     boolean isConfigured();
 
-    /** Generate a reply for the conversation. The last message is the newest user message. */
-    void generateReply(List<Message> history, Callback callback);
+    /** Stream a reply for the conversation. The last message is the newest user message. */
+    void streamReply(List<Message> history, StreamCallback callback);
 
-    /** Abort any in-flight request. The callback of an aborted request is not invoked. */
+    /** Abort any in-flight request. The callbacks of an aborted request are not invoked. */
     void cancel();
 }

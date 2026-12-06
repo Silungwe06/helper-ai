@@ -60,6 +60,15 @@ public class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Holder> 
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         Message message = conversation.getMessages().get(position);
         holder.text.setText(message.getText());
+        if (holder.label != null) {
+            String label = message.getModelLabel();
+            if (label.isEmpty()) {
+                holder.label.setVisibility(View.GONE);
+            } else {
+                holder.label.setText(label);
+                holder.label.setVisibility(View.VISIBLE);
+            }
+        }
 
         View v = holder.itemView;
         v.animate().cancel();
@@ -81,10 +90,12 @@ public class MessageAdapter extends RecyclerView.Adapter<MessageAdapter.Holder> 
 
     static class Holder extends RecyclerView.ViewHolder {
         final TextView text;
+        final TextView label;
 
         Holder(View itemView) {
             super(itemView);
             text = itemView.findViewById(R.id.messageText);
+            label = itemView.findViewById(R.id.modelLabel);
         }
     }
 }

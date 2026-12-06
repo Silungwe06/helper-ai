@@ -18,6 +18,19 @@
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
+        <TextView style="@style/SettingsLabel" android:text="@string/settings_provider_label" />
+        <TextView
+            android:id="@+id/settingsProvider"
+            style="@style/SuggestionChip"
+            android:layout_marginTop="0dp" />
+        <TextView
+            android:id="@+id/settingsProviderNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
         <TextView style="@style/SettingsLabel" android:text="@string/settings_key_label" />
         <EditText
             android:id="@+id/settingsApiKey"

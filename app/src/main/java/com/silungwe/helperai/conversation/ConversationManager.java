@@ -9,6 +9,7 @@ public class ConversationManager {
 
     public interface Listener {
         void onMessageAdded(int index);
+        void onMessageChanged(int index);
         void onCleared();
     }
 
@@ -24,6 +25,12 @@ public class ConversationManager {
         messages.add(message);
         if (listener != null) listener.onMessageAdded(messages.size() - 1);
         return message;
+    }
+
+    /** Call after changing a message's text or label (streaming). */
+    public void notifyChanged(Message message) {
+        int index = messages.lastIndexOf(message);
+        if (index >= 0 && listener != null) listener.onMessageChanged(index);
     }
 
     public void clear() {
@@ -44,7 +51,7 @@ public class ConversationManager {
         List<Message> result = new ArrayList<>();
         for (int i = messages.size() - 1; i >= 0 && result.size() < maxMessages; i--) {
             Message m = messages.get(i);
-            if (m.getRole() != Message.Role.ERROR) result.add(0, m);
+            if (m.getRole() != Message.Role.ERROR && !m.getText().trim().isEmpty()) result.add(0, m);
         }
         return result;
     }

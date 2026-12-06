@@ -12,17 +12,26 @@ import java.util.List;
 
 /**
  * Decides how to answer a user request: first on-device commands, then the external AI.
- * Responses are always delivered on the main thread.
+ * All callbacks are delivered on the main thread.
  */
 public class AssistantEngine {
 
     public interface Callback {
+        /** A complete answer (local command, setup hint or error). */
         void onResponse(AssistantResponse response);
+
+        /** A new piece of a streaming AI reply. */
+        void onStreamDelta(String delta);
+
+        /** The streaming AI reply is complete. */
+        void onStreamDone(String fullText, String modelLabel);
     }
 
     private static final String NOT_CONFIGURED_TEXT =
             "I can handle basic commands like the time, your battery and opening apps. "
-                    + "To chat about anything else, add your AI API key in Settings.";
+                    + "To chat about anything else, add a free API key in Settings.";
+    private static final String STILL_WORKS_HINT =
+            " I can still help with the time, your battery and opening apps.";
 
     private final CommandProcessor commands;
     private final AIService aiService;
@@ -44,36 +53,44 @@ public class AssistantEngine {
 
         final AssistantResponse local = commands.tryHandle(input);
         if (local != null) {
-            mainHandler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (token == requestToken) callback.onResponse(local);
-                }
-            });
+            deliver(token, callback, local);
             return;
         }
 
         if (!aiService.isConfigured()) {
-            mainHandler.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (token == requestToken) {
-                        callback.onResponse(AssistantResponse.reply(NOT_CONFIGURED_TEXT));
-                    }
-                }
-            });
+            deliver(token, callback, AssistantResponse.reply(NOT_CONFIGURED_TEXT));
             return;
         }
 
-        aiService.generateReply(history, new AIService.Callback() {
+        aiService.streamReply(history, new AIService.StreamCallback() {
             @Override
-            public void onSuccess(final String reply) {
-                deliver(token, callback, AssistantResponse.reply(reply));
+            public void onDelta(final String text) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token == requestToken) callback.onStreamDelta(text);
+                    }
+                });
             }
 
             @Override
-            public void onError(final AIException error) {
-                deliver(token, callback, AssistantResponse.error(error.getUserMessage()));
+            public void onComplete(final String fullText, final String modelLabel) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (token == requestToken) callback.onStreamDone(fullText, modelLabel);
+                    }
+                });
+            }
+
+            @Override
+            public void onError(AIException error) {
+                String text = error.getUserMessage();
+                if (error.getType() != AIException.Type.AUTH
+                        && error.getType() != AIException.Type.NOT_CONFIGURED) {
+                    text = text + STILL_WORKS_HINT;
+                }
+                deliver(token, callback, AssistantResponse.error(text));
             }
         });
     }
@@ -87,7 +104,7 @@ public class AssistantEngine {
         });
     }
 
-    /** Drop any pending request; its callback will not fire. */
+    /** Drop any pending request; its callbacks will not fire. */
     public void cancel() {
         requestToken++;
         aiService.cancel();
