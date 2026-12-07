@@ -68,6 +68,20 @@ public class AssistantEngine {
             return;
         }
 
+        // "Show me the data packages": read the live USSD menu (read-only), answer when it arrives.
+        try {
+            boolean taken = com.silungwe.helperai.ussd.UssdBrowseManager.get(appContext).tryHandle(input,
+                    new com.silungwe.helperai.ussd.UssdBrowseManager.Done() {
+                        @Override
+                        public void on(String text) {
+                            deliver(token, callback, AssistantResponse.reply(text));
+                        }
+                    });
+            if (taken) return;
+        } catch (RuntimeException e) {
+            com.silungwe.helperai.util.CrashLogger.record(appContext, "ussd browse", e);
+        }
+
         final AssistantResponse local = commands.tryHandle(input);
         if (local != null) {
             deliver(token, callback, local);
@@ -124,6 +138,7 @@ public class AssistantEngine {
     /** Drop any pending request; its callbacks will not fire. */
     public void cancel() {
         requestToken++;
+        com.silungwe.helperai.ussd.UssdBrowseManager.get(appContext).cancel();
         aiService.cancel();
     }
 }

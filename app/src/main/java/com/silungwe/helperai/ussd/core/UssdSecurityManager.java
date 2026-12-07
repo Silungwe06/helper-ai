@@ -16,6 +16,12 @@ public final class UssdSecurityManager {
                     + "reverse|reversal|change|reset|register|activate|unsubscribe|cancel service|financial|finance|credit|"
                     + "bank|banking|cash|wallet|float|agent)\\b");
 
+    /** Labels browsing may never follow, even just to read what is behind them. */
+    private static final Pattern BROWSE_BLOCKED = Pattern.compile(
+            "\\b(send|transfer|withdraw|withdrawal|cash|pay|payment|payments|loan|loans|borrow|pin|password|confirm|"
+                    + "reverse|reversal|merchant|register|unsubscribe|activate|deactivate|bill|bills|deposit|wallet|"
+                    + "change|reset|float|agent)\\b");
+
     private static final Pattern PIN_WORDS = Pattern.compile("\\b(pin|password|passcode|secret code)\\b");
 
     private static final Pattern NAV_LABEL = Pattern.compile(
@@ -25,6 +31,10 @@ public final class UssdSecurityManager {
 
     public static boolean isSensitiveLabel(String label) {
         return label != null && SENSITIVE_LABEL.matcher(label.toLowerCase(java.util.Locale.ROOT)).find();
+    }
+
+    public static boolean isBrowseBlocked(String label) {
+        return label != null && BROWSE_BLOCKED.matcher(label.toLowerCase(java.util.Locale.ROOT)).find();
     }
 
     public static boolean isNavigationLabel(String label) {
