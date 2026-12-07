@@ -128,3 +128,25 @@ another guess or a partial match is never auto-selected (exact=false) so the use
 Crash: RecyclerView "Called attach on a child which is not detached". Changes: ui/SafeLinearLayoutManager (catches layout errors, rebuilds list),
 itemAnimator=null, scrollToPosition instead of smoothScroll, restoreMemory adds silently then one reset, crash bubble capped to 700 chars.
 Not seen compiled in CI. Unknown whether EXTRA_BIASING_STRINGS is honoured by the TECNO's recognizer; check with real speech.
+
+
+## v0.8.0 – USSD Intelligence foundation  [commit de7fd0a, run 47808101123 green incl. unit tests]
+Package `com.silungwe.helperai.ussd` (separate from `momo`; the momo flow and its accessibility service are untouched and run first for send/withdraw/balance).
+Open it from Settings -> "USSD Intelligence", or by voice: "learn USSD", "show the Airtel menu", "buy airtime" (opens the screen, never dials by itself).
+- `core/` (pure Java, 17 JUnit tests passed locally AND in CI; simulated responses only): UssdMenuParser, UssdChangeDetector, UssdNavigationPlanner,
+  UssdSecurityManager, models. Tests: `app/src/test/.../ussd/UssdCoreTest`.
+- `UssdDatabase` (SQLite `ussd.db` v1: operators, services, menu_nodes, menu_options, raw_responses, menu_versions, nav_history, failed_attempts; `onUpgrade` is the
+  migration hook). Node status: UNVERIFIED -> VERIFIED (seen twice identical) -> CHANGED (live differs; old version kept in menu_versions).
+- `UssdSessionManager` (TelephonyManager.sendUssdRequest, API 26+, CALL_PHONE, per-SIM via createForSubscriptionId; one request at a time; 30 s timeout).
+  That API cannot continue a session, so navigation dials full shortcut codes (*115*6*1#). Whether the network honours shortcuts is UNTESTED.
+- `UssdLearningEngine`: read-only BFS (depth 3, 25 requests, 3.5 s gap). Sensitive options (send/withdraw/airtime/pay/loan/financial/pin...) are saved as MANUAL and never
+  opened; stops at PIN/input/confirmation/error screens; refuses unreadable roots; detects "shortcut returned the parent menu".
+- `UssdNavigationEngine`: finds a stored path, re-reads the LIVE parent menu and only offers "Open dialer" if the target option still matches; sensitive targets
+  only open ACTION_DIAL (user presses call and enters the PIN). Never submits anything.
+- `UssdAccessibilityService` + `UssdLiveMonitor`: separate READ-ONLY service ("Helper AI USSD reader"); skips every input/password/button node; updates the DB when you open
+  a known menu yourself. Providers: AirtelProvider (entry code *115# as editable seed data, unverified), MTN/Zamtel identity only (add entry codes in the UI).
+- Not done: typing into USSD screens from this engine (by design), reading recipient/amount on live screens, MTN/Zamtel codes, merging with `momo.UssdSessionManager`
+  (two session managers now exist; unify later), instrumented DB tests (need a device/Robolectric), DB migrations beyond v1.
+- UNTESTED on a phone: everything Android-side. Check on the Spark 20: permissions prompt, SIM list, whether sendUssdRequest answers for *115#, whether shortcut codes work,
+  whether the USSD pop-up package is read by the reader (same Transsion/Android 13 "Allow restricted settings" caveat as the momo service).
+- Two accessibility services now exist; the user may need to enable the reader separately.
