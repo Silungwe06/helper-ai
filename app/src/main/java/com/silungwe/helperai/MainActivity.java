@@ -971,6 +971,12 @@ public class MainActivity extends AppCompatActivity {
                         .show();
             }
         });
+        view.findViewById(R.id.ussdButton).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, com.silungwe.helperai.ussd.UssdActivity.class));
+            }
+        });
         view.findViewById(R.id.packButton).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

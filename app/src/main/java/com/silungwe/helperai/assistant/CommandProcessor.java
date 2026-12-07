@@ -55,6 +55,8 @@ public class CommandProcessor {
             String date = new SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()).format(new Date());
             return AssistantResponse.reply("Today is " + date + ".");
         }
+        AssistantResponse ussd = com.silungwe.helperai.ussd.UssdVoiceHandler.tryHandle(context, q);
+        if (ussd != null) return ussd;
         if (q.contains("battery")) {
             return batteryResponse();
         }

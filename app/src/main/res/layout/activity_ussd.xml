@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_navy"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="USSD Intelligence"
+            android:textColor="@color/text_primary"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/ussdBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_chip"
+            android:paddingStart="14dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="6dp"
+            android:text="UNVERIFIED"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Learning is read-only. I never send money, buy anything, or touch your PIN."
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/ussdCaps"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="@color/text_hint"
+            android:textSize="12sp" />
+
+        <TextView style="@style/SettingsLabel" android:text="Network" />
+        <TextView android:id="@+id/ussdNetwork" style="@style/SuggestionChip" android:layout_marginTop="0dp" />
+
+        <TextView style="@style/SettingsLabel" android:text="SIM" />
+        <TextView android:id="@+id/ussdSim" style="@style/SuggestionChip" android:layout_marginTop="0dp" />
+
+        <TextView style="@style/SettingsLabel" android:text="Service" />
+        <TextView android:id="@+id/ussdService" style="@style/SuggestionChip" android:layout_marginTop="0dp" />
+        <TextView android:id="@+id/ussdAddService" style="@style/SuggestionChip" android:text="Add service" />
+
+        <TextView android:id="@+id/ussdDiscover" style="@style/SuggestionChip" android:layout_marginTop="16dp" android:text="Discover / refresh menus" />
+        <TextView android:id="@+id/ussdStop" style="@style/SuggestionChip" android:text="Stop" android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/ussdLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="@color/text_secondary"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:id="@+id/ussdPlanPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView style="@style/SettingsLabel" android:text="Prepared request" />
+            <TextView
+                android:id="@+id/ussdPlanText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+            <TextView android:id="@+id/ussdDial" style="@style/SuggestionChip" android:text="Open dialer (you enter the PIN)" />
+        </LinearLayout>
+
+        <TextView style="@style/SettingsLabel" android:text="Stored menus" />
+        <TextView
+            android:id="@+id/ussdLast"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_hint"
+            android:textSize="12sp" />
+        <TextView
+            android:id="@+id/ussdTree"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="@color/text_primary"
+            android:textIsSelectable="true"
+            android:textSize="13sp" />
+
+        <TextView style="@style/SettingsLabel" android:text="Live reading of menus you open yourself" />
+        <TextView
+            android:id="@+id/ussdLive"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+        <TextView android:id="@+id/ussdLiveEnable" style="@style/SuggestionChip" android:text="Turn on live reading" />
+
+        <TextView style="@style/SettingsLabel" android:text="Navigation history" />
+        <TextView
+            android:id="@+id/ussdHistory"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <TextView android:id="@+id/ussdClear" style="@style/SuggestionChip" android:layout_marginTop="16dp" android:layout_marginBottom="24dp" android:text="Clear learned data" />
+    </LinearLayout>
+</ScrollView>

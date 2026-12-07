@@ -83,6 +83,13 @@
             android:layout_marginTop="0dp"
             android:text="@string/pack_open" />
 
+        <TextView style="@style/SettingsLabel" android:text="@string/ussd_open" />
+        <TextView
+            android:id="@+id/ussdButton"
+            style="@style/SuggestionChip"
+            android:layout_marginTop="0dp"
+            android:text="@string/ussd_open" />
+
         <TextView style="@style/SettingsLabel" android:text="@string/voice_check_button" />
         <TextView
             android:id="@+id/voiceCheckButton"

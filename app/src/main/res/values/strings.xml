@@ -87,4 +87,8 @@
 
     <string name="ussd_service_label">Helper AI USSD service</string>
     <string name="ussd_service_description">Lets Helper AI read the mobile money menu screens and enter the menu choices, recipient number and amount you asked for. It stops at the PIN screen and never reads or stores your PIN.</string>
+
+    <string name="ussd_open">USSD Intelligence</string>
+    <string name="ussd_reader_label">Helper AI USSD reader</string>
+    <string name="ussd_reader_description">Reads the text of the phone\'s USSD pop-up so Helper AI can recognise menus you open yourself. It never taps, types or reads input and PIN fields.</string>
 </resources>
