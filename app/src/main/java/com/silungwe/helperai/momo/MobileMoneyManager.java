@@ -40,7 +40,7 @@ public final class MobileMoneyManager {
     private enum Stage {
         NONE, AWAIT_RECIPIENT, AWAIT_CONTACT_PERMISSION, AWAIT_CONTACT_CHOICE, AWAIT_NUMBER_CHOICE,
         AWAIT_PHONE_PERMISSION, AWAIT_SENDER_SIM, AWAIT_RECIPIENT_NETWORK, AWAIT_AMOUNT,
-        AWAIT_ACCESSIBILITY, USSD_RUNNING, AWAIT_FINAL, AWAIT_BALANCE
+        AWAIT_ACCESSIBILITY, USSD_RUNNING, AWAIT_FINAL, AWAIT_BALANCE, AWAIT_AGENT
     }
 
     private static final long FIRST_SCREEN_TIMEOUT_MS = 45000;
@@ -82,6 +82,11 @@ public final class MobileMoneyManager {
     private int verifyWaits;
     /** True while a balance check (not a payment) is running. */
     private boolean balanceMode;
+    /** True while an agent cash-out is running. */
+    private boolean withdrawMode;
+    private String agentCode;
+    /** Contacts found for the name being resolved (kept so a chosen person's other numbers can be offered). */
+    private List<ContactResolver.Candidate> lastFound = new ArrayList<ContactResolver.Candidate>();
 
     private final Runnable ussdTimeout = new Runnable() {
         @Override
@@ -102,8 +107,8 @@ public final class MobileMoneyManager {
                 return;
             }
             if (stage != Stage.AWAIT_FINAL) return;
-            end(State.CANCELLED, "I can't see the result of the payment. Check your SMS or balance "
-                    + "before sending again, so you don't pay twice.", false, false);
+            end(State.CANCELLED, "I can't see the result of the " + (withdrawMode ? "cash out" : "payment")
+                    + ". Check your SMS or balance before trying again, so it isn't done twice.", false, false);
         }
     };
 
@@ -123,7 +128,8 @@ public final class MobileMoneyManager {
     // ------------------------------------------------------------------ service-facing API
 
     public boolean isUssdSessionActive() {
-        return (stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_BALANCE) && session.isActive();
+        return (stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_BALANCE || stage == Stage.AWAIT_FINAL)
+                && session.isActive();
     }
     public boolean isUssdHalted() { return session.isHalted(); }
     public void noteIgnoredPackage(String pkg) { session.noteIgnoredPackage(pkg); }
@@ -138,7 +144,7 @@ public final class MobileMoneyManager {
     /** Handles a user message, or returns null when it has nothing to do with money. */
     public AssistantResponse tryHandle(String input) {
         if (input == null) return null;
-        String raw = input.trim();
+        String raw = SpeechFixer.fix(input.trim());
         if (raw.isEmpty()) return null;
         String lower = raw.toLowerCase(Locale.ROOT);
 
@@ -151,6 +157,7 @@ public final class MobileMoneyManager {
         }
 
         if (stage == Stage.NONE && TransactionIntentParser.isBalanceRequest(raw)) return startBalance(raw);
+        if (stage == Stage.NONE && TransactionIntentParser.isWithdrawRequest(raw)) return startWithdraw(raw);
 
         if (stage != Stage.NONE) {
             if (TransactionIntentParser.isCancel(raw)) return cancelByUser();
@@ -179,6 +186,7 @@ public final class MobileMoneyManager {
         if (!TransactionIntentParser.looksLikePin(raw)) return false;
         boolean mentionsPin = lower.contains("pin");
         if (stage == Stage.AWAIT_AMOUNT && !mentionsPin) return false; // "1000" is an amount here
+        if (stage == Stage.AWAIT_AGENT && !mentionsPin) return false;  // "5736" is an agent code here
         return stage != Stage.NONE || mentionsPin;
     }
 
@@ -210,6 +218,9 @@ public final class MobileMoneyManager {
         choices = new ArrayList<ContactResolver.Candidate>(); carry = ""; verifyWaits = 0;
         stage = Stage.NONE;
         balanceMode = false;
+        withdrawMode = false;
+        agentCode = null;
+        lastFound = new ArrayList<ContactResolver.Candidate>();
     }
 
     // ------------------------------------------------------------------ dialogue
@@ -230,12 +241,36 @@ public final class MobileMoneyManager {
                 amount = a;
                 return advance();
             }
+            case AWAIT_AGENT: {
+                String code = TransactionIntentParser.parseAgentCode(raw);
+                if (code == null) return null;
+                agentCode = code;
+                return advance();
+            }
             case AWAIT_CONTACT_CHOICE: {
                 int i = pickCandidate(raw);
+                if (i < 0 && choices.size() == 1 && TransactionIntentParser.isYes(raw)) i = 0;
+                if (i < 0 && choices.size() == 1 && TransactionIntentParser.isNo(raw)) {
+                    choices.clear();
+                    spokenName = null;
+                    stage = Stage.AWAIT_RECIPIENT;
+                    return say("Okay. Say the name again, or tell me the phone number.");
+                }
                 if (i < 0) return null;
                 ContactResolver.Candidate c = choices.get(i);
                 contactName = c.name; spokenName = c.name; number = c.number;
                 carry = "Okay, " + c.name + ". ";
+                // The chosen person may have more than one number: let the user pick.
+                List<ContactResolver.Candidate> mine = new ArrayList<ContactResolver.Candidate>();
+                for (ContactResolver.Candidate x : lastFound) {
+                    if (x.name.equalsIgnoreCase(c.name)) mine.add(x);
+                }
+                if (mine.size() > 1) {
+                    choices = mine;
+                    number = null;
+                    stage = Stage.AWAIT_NUMBER_CHOICE;
+                    return say(describeNumbers(mine));
+                }
                 choices.clear();
                 return advance();
             }
@@ -307,7 +342,10 @@ public final class MobileMoneyManager {
     private String reprompt() {
         switch (stage) {
             case AWAIT_RECIPIENT: return "Who should I send it to? Say a contact name or a phone number.";
-            case AWAIT_AMOUNT: return "How much should I send? For example, one hundred kwacha.";
+            case AWAIT_AMOUNT: return withdrawMode
+                    ? "How much should I withdraw? For example, two hundred kwacha."
+                    : "How much should I send? For example, one hundred kwacha.";
+            case AWAIT_AGENT: return "What is the agent's code or number? Say the digits.";
             case AWAIT_CONTACT_CHOICE: return "Which contact do you mean? Say first, second or the name.";
             case AWAIT_NUMBER_CHOICE: return "Which number? Say first, second, or the last digits.";
             case AWAIT_SENDER_SIM: return "Which service should I use: Airtel, MTN or Zamtel?";
@@ -352,6 +390,7 @@ public final class MobileMoneyManager {
     /** Moves forward through IDENTIFY -> NETWORK -> AMOUNT -> USSD, asking for whatever is missing. */
     private AssistantResponse advance() {
         if (balanceMode) return advanceBalance();
+        if (withdrawMode) return advanceWithdraw();
         // IDENTIFYING_RECIPIENT
         if (number == null) {
             if (spokenName == null) {
@@ -372,21 +411,16 @@ public final class MobileMoneyManager {
                 return say("I couldn't find " + missing + " in your contacts with a valid mobile number. "
                         + "Tell me another name, or say the phone number.");
             }
+            lastFound = found;
             List<ContactResolver.Candidate> perName = distinctByName(found);
-            if (perName.size() > 1) {
-                if (perName.size() > 4) {
-                    spokenName = null;
-                    stage = Stage.AWAIT_RECIPIENT;
-                    return say("I found several contacts with that name. Please say the full name or the phone number.");
-                }
+            // Anything that is not one exact match is shown to the user to choose from: speech recognition
+            // often mishears names ("Chand" for "Chanda"), so nothing close is picked silently.
+            boolean singleExact = perName.size() == 1 && perName.get(0).exact;
+            if (!singleExact) {
+                if (perName.size() > 5) perName = new ArrayList<ContactResolver.Candidate>(perName.subList(0, 5));
                 choices = perName;
                 stage = Stage.AWAIT_CONTACT_CHOICE;
-                StringBuilder sb = new StringBuilder("I found " + perName.size() + " contacts: ");
-                for (int i = 0; i < perName.size(); i++) {
-                    if (i > 0) sb.append(i == perName.size() - 1 ? " and " : ", ");
-                    sb.append(perName.get(i).name);
-                }
-                return say(sb.append(". Which one?").toString());
+                return askContactChoice(spokenName, perName);
             }
             if (found.size() > 1) {
                 choices = found;
@@ -416,6 +450,41 @@ public final class MobileMoneyManager {
             return say("How much do you want to send?");
         }
         return startUssd();
+    }
+
+    /** Shows the matching contacts as a numbered list and asks which one is meant. */
+    private AssistantResponse askContactChoice(String heard, List<ContactResolver.Candidate> list) {
+        StringBuilder shown = new StringBuilder();
+        StringBuilder spoken = new StringBuilder();
+        if (list.size() == 1) {
+            ContactResolver.Candidate c = list.get(0);
+            shown.append("I couldn't find exactly \"").append(heard).append("\". Did you mean:\n1. ")
+                    .append(c.name).append(" (").append(PhoneNumbers.pretty(c.number)).append(")\nSay yes or no.");
+            spoken.append("I couldn't find exactly ").append(heard).append(". Did you mean ")
+                    .append(c.name).append("? Say yes or no.");
+        } else {
+            shown.append("Contacts that match \"").append(heard).append("\":\n");
+            spoken.append("I found ").append(list.size()).append(" contacts that match ").append(heard).append(": ");
+            for (int i = 0; i < list.size(); i++) {
+                ContactResolver.Candidate c = list.get(i);
+                shown.append(i + 1).append(". ").append(c.name).append(" (")
+                        .append(PhoneNumbers.pretty(c.number)).append(")\n");
+                if (i > 0) spoken.append(i == list.size() - 1 ? " and " : ", ");
+                spoken.append(c.name);
+            }
+            shown.append("Which one? Say first, second, or the name.");
+            spoken.append(". Which one?");
+        }
+        return say(shown.toString()).withSpoken(spoken.toString());
+    }
+
+    private String describeNumbers(List<ContactResolver.Candidate> list) {
+        StringBuilder sb = new StringBuilder(list.get(0).name + " has " + list.size() + " numbers: ");
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append(i == list.size() - 1 ? " and " : ", ");
+            sb.append("number ").append(i + 1).append(" ending ").append(PhoneNumbers.lastDigits(list.get(i).number, 3));
+        }
+        return sb.append(". Which one?").toString();
     }
 
     private static List<ContactResolver.Candidate> distinctByName(List<ContactResolver.Candidate> rows) {
@@ -489,7 +558,7 @@ public final class MobileMoneyManager {
             }
         }
 
-        if (!balanceMode && provider.needsRecipientNetwork() && !recipientNetwork.isKnown()) {
+        if (!balanceMode && !withdrawMode && provider.needsRecipientNetwork() && !recipientNetwork.isKnown()) {
             if (!hintAsked) {
                 recipientHint = PhoneNumbers.prefixHint(number);
                 hintAsked = true;
@@ -504,6 +573,90 @@ public final class MobileMoneyManager {
         }
         state.markNetworkConfirmed();
         return null;
+    }
+
+    // ------------------------------------------------------------------ cash out at an agent
+
+    private AssistantResponse startWithdraw(String raw) {
+        resetTxn();
+        withdrawMode = true;
+        TransactionIntentParser.WithdrawIntent w = TransactionIntentParser.parseWithdraw(raw);
+        agentCode = w.agentCode;
+        amount = w.amount;
+        senderPref = w.network;
+        state.reset();
+        return advanceWithdraw();
+    }
+
+    private AssistantResponse advanceWithdraw() {
+        if (agentCode == null) {
+            stage = Stage.AWAIT_AGENT;
+            return say("What is the agent's code or number?");
+        }
+        if (amount == null) {
+            stage = Stage.AWAIT_AMOUNT;
+            return say("How much do you want to withdraw?");
+        }
+        AssistantResponse n = resolveNetworks();
+        if (n != null) return n;
+        if (!provider.supportsWithdraw()) {
+            String msg = provider.network().serviceName + " cash out isn't built yet.";
+            end(State.FAILED, msg, true, false);
+            return AssistantResponse.error(msg);
+        }
+        if (!UssdAutomationService.isEnabled(app)) return accessibilityPrompt();
+        Intent call = buildCallIntent();
+        if (call == null) {
+            String msg = "I couldn't tell which SIM to dial on. Set the " + provider.network().shortName
+                    + " SIM as your default for calls and try again.";
+            end(State.FAILED, msg, true, false);
+            return AssistantResponse.error(msg);
+        }
+        flow = new FlowContext(null, amount, MobileNetwork.UNKNOWN);
+        flow.agentCode = agentCode;
+        session.begin();
+        session.startTimer(FIRST_SCREEN_TIMEOUT_MS, ussdTimeout);
+        stage = Stage.USSD_RUNNING;
+        String text = carry + "Preparing your " + provider.network().serviceName + " cash out of "
+                + TransactionConfirmationManager.spokenKwacha(amount) + " at agent " + agentCode
+                + ". I'll show you the agent's name, and you'll enter your PIN yourself.";
+        carry = "";
+        return AssistantResponse.launch(text, call);
+    }
+
+    private UssdAction onWithdrawScreen(UssdScreen s) {
+        session.logScreen(s);
+        if (!session.nextStep()) {
+            end(State.FAILED, "The cash out took too many steps, so I stopped. Nothing was withdrawn.", true, true);
+            return UssdAction.fail("too many steps");
+        }
+        session.startTimer(STEP_TIMEOUT_MS, ussdTimeout);
+        UssdAction a = provider.decideWithdraw(flow, s);
+        switch (a.type) {
+            case HALT: {
+                stage = Stage.AWAIT_FINAL;
+                session.cancelTimer();
+                session.startTimer(PIN_STAGE_TIMEOUT_MS, finalTimeout);
+                String name = flow.agentName == null ? "unknown" : flow.agentName;
+                String net = provider.network().serviceName;
+                String card = "CASH OUT READY\n\nAgent: " + name + "\nAgent number: " + agentCode
+                        + "\nNetwork: " + net + "\nAmount: K" + amount.stripTrailingZeros().toPlainString()
+                        + "\n\nACTION REQUIRED:\nCheck the agent's name. Enter your mobile money PIN on the "
+                        + provider.network().shortName + " screen to authorize. Cash out cannot be reversed.";
+                String spoken = "Cash out ready. Agent " + name + ", "
+                        + TransactionConfirmationManager.spokenKwacha(amount)
+                        + ". Check the agent's name, then enter your PIN on the screen. It cannot be reversed.";
+                Toast.makeText(app, card, Toast.LENGTH_LONG).show();
+                post(AssistantResponse.reply(card).withSpoken(spoken));
+                return UssdAction.waitForScreen();
+            }
+            case FAIL:
+                end(State.FAILED, a.reason + (flow != null && flow.amountTyped ? " I did not retry. Check your SMS "
+                        + "before trying again." : " Nothing was withdrawn."), true, false);
+                return a;
+            default:
+                return a;
+        }
     }
 
     private AssistantResponse accessibilityPrompt() {
@@ -559,13 +712,6 @@ public final class MobileMoneyManager {
      * nothing is ever typed there. The balance is shown and spoken but kept out of AI history and memory.
      */
     private UssdAction onBalanceScreen(UssdScreen s) {
-        if (stage == Stage.AWAIT_BALANCE) {
-            if (s.kind == UssdScreen.Kind.PIN_PROMPT || s.hasInput || s.passwordInput) {
-                return UssdAction.waitForScreen();
-            }
-            finishBalance(s);
-            return UssdAction.waitForScreen();
-        }
         session.logScreen(s);
         if (!session.nextStep()) {
             end(State.FAILED, "The balance check took too many steps, so I stopped.", true, false);
@@ -591,9 +737,22 @@ public final class MobileMoneyManager {
         }
     }
 
-    private void finishBalance(UssdScreen s) {
+    /**
+     * The PIN has been entered by the user. Only a screen WITHOUT an input box is read (the result); the PIN
+     * prompt itself is ignored, input fields are never read, and nothing is ever typed here.
+     */
+    private UssdAction onResultScreen(UssdScreen s) {
+        if (s.kind == UssdScreen.Kind.PIN_PROMPT || s.hasInput || s.passwordInput) {
+            return UssdAction.waitForScreen();
+        }
+        session.logScreen(s);
+        finishResult(s);
+        return UssdAction.waitForScreen();
+    }
+
+    private void finishResult(UssdScreen s) {
         String net = provider.network().serviceName;
-        java.math.BigDecimal bal = UssdScreenParser.extractBalance(s.text);
+        java.math.BigDecimal bal = balanceMode ? UssdScreenParser.extractBalance(s.text) : null;
         String one = s.text.replaceAll("\\s+", " ").trim();
         if (one.length() > 280) one = one.substring(0, 280) + "...";
         String shown = net + " says: " + one;
@@ -642,10 +801,12 @@ public final class MobileMoneyManager {
 
     /** Called by the accessibility service for each new USSD screen. Returns what to do with it. */
     public UssdAction onUssdScreen(UssdScreen s) {
-        if (balanceMode && session.isActive()
-                && (stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_BALANCE)) {
-            return onBalanceScreen(s);
+        // After the PIN prompt the service only waits for a RESULT screen (one with no input box) to read it out.
+        if (session.isActive() && (stage == Stage.AWAIT_BALANCE || stage == Stage.AWAIT_FINAL)) {
+            return onResultScreen(s);
         }
+        if (balanceMode && session.isActive() && stage == Stage.USSD_RUNNING) return onBalanceScreen(s);
+        if (withdrawMode && session.isActive() && stage == Stage.USSD_RUNNING) return onWithdrawScreen(s);
         if (stage != Stage.USSD_RUNNING || !session.isActive() || session.isHalted()) {
             return UssdAction.waitForScreen();
         }
@@ -700,8 +861,7 @@ public final class MobileMoneyManager {
             return UssdAction.fail(why);
         }
 
-        // Verified. Stop touching the dialog BEFORE anything else happens.
-        session.halt();
+        // Verified. From here nothing is typed or clicked: the user enters the PIN. Only a result screen is read.
         state.markRecipientVerified();
         state.markAmountVerified();
         if (!state.transition(State.AWAITING_USER_PIN)) {
@@ -731,9 +891,14 @@ public final class MobileMoneyManager {
         boolean dialog = stage == Stage.USSD_RUNNING || stage == Stage.AWAIT_FINAL || stage == Stage.AWAIT_BALANCE;
         boolean atPin = stage == Stage.AWAIT_FINAL;
         boolean wasBalance = balanceMode;
+        boolean wasWithdraw = withdrawMode;
         end(State.CANCELLED, null, false, dialog);
         if (wasBalance) {
             return AssistantResponse.reply("Okay, I've cancelled the balance check and closed the screen.");
+        }
+        if (wasWithdraw) {
+            return AssistantResponse.reply("Okay, I've cancelled the cash out and closed the screen. "
+                    + (atPin ? "If you already entered your PIN, check your SMS before trying again." : "Nothing was withdrawn."));
         }
         return AssistantResponse.reply(atPin
                 ? "Cancelled. I closed the " + (provider == null ? "provider" : provider.network().shortName)
@@ -756,6 +921,7 @@ public final class MobileMoneyManager {
         session.end();
         stage = Stage.NONE;
         balanceMode = false;
+        withdrawMode = false;
         if (cancelDialog) UssdAutomationService.requestCancel();
         if (message != null) {
             post(error ? AssistantResponse.error(message) : AssistantResponse.reply(message));

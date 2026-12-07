@@ -17,7 +17,9 @@ public class AssistantSettings {
     public static final String DEFAULT_SYSTEM_PROMPT =
             "You are Helper AI, a voice assistant on an Android phone. Replies are spoken aloud: "
                     + "plain text, short, no markdown, no lists unless asked. "
-                    + "The user is in Zambia; prefer Zambian kwacha (ZMW), metric units and local context when relevant.";
+                    + "The user is in Zambia; prefer Zambian kwacha (ZMW), metric units and local context when relevant. "
+                    + "The user's words come from speech recognition and may contain small mistakes: silently "
+                    + "correct obvious ones (names, numbers, product names) using context, and ask only when really unsure.";
 
     private static final String PREFS = "helper_ai_settings";
     // "custom" provider keeps the legacy key names so older installs keep working.

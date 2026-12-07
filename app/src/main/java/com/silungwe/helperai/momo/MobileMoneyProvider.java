@@ -24,6 +24,14 @@ public interface MobileMoneyProvider {
         return UssdAction.fail("Balance check isn't built for this network yet.");
     }
 
+    /** True when this module can cash out at an agent. */
+    default boolean supportsWithdraw() { return false; }
+
+    /** Next action for an agent cash-out. At the PIN prompt it returns HALT: the user types the PIN. */
+    default UssdAction decideWithdraw(FlowContext ctx, UssdScreen screen) {
+        return UssdAction.fail("Cash out at an agent isn't built for this network yet.");
+    }
+
     /** Decides the next action for {@code screen}, advancing {@code ctx}. Never sees the PIN. */
     UssdAction decide(FlowContext ctx, UssdScreen screen);
 }

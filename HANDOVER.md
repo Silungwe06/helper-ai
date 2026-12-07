@@ -94,3 +94,19 @@ UNTESTED on the phone: the result screen's wording, and whether the Spark 20 dia
 **App memory.** `conversation/ConversationStore` saves the last 40 messages (not errors, not sensitive, not hidden PIN-like text) to
 `files/conversation.json`, restored on launch, cleared by "Clear saved conversation" in Settings or the "clear" command. Settings also has an
 editable system prompt (empty = default) and "Things to remember about me" (max 600 chars, sent to the AI with every question).
+
+
+## v0.7.0 – cash out, balance wait, fuzzy contacts, crash log
+- **Crash after adding the API key: cause NOT identified** (no device log available). Added `util/CrashLogger`: any crash is saved and shown
+  as a red message in the chat on the next launch (keys masked). Streaming callbacks, the AI executor and the money handler are now guarded
+  so a RuntimeException is logged instead of killing the app. First thing next session: ask for that on-screen text.
+- **Withdraw at an Airtel agent:** "withdraw 200 from agent 0573613848". Path from screenshots: Get Cash -> Airtel Agent -> agent code -> (agent
+  name + "Enter AMOUNT") -> amount -> PIN. The agent name/number shown by Airtel is checked (number must match) and shown in the READY card.
+  Bug found by tests: the screen text "CASHOUT CANNOT BE REVERSED" matched the error regex; handled in AirtelMoneyProvider.decideWithdraw.
+- **Balance waits for the PIN prompt:** "please wait" style screens (no menu, no input) now WAIT instead of failing.
+- **Result reading:** after the user enters the PIN, the service reads ONLY a screen with no input box and speaks/shows it (balance, send, cash out).
+  This replaces the old "stop reading at the PIN screen" for payments. Results are flagged sensitive (not sent to AI, not saved).
+- **Names:** `ContactResolver.fuzzyRank` (prefix, one-letter slips, Soundex). Anything other than ONE exact contact is shown as a numbered list
+  (or "Did you mean X?") for the user to choose; the chosen person's other numbers are offered too. `SpeechFixer` repairs common slips
+  (air tel, quacha, sand 100, "100 two Paul"). Default system prompt now tells the AI to silently correct hearing mistakes.
+- UNTESTED on phone: all of the above. "Read the messages" was implemented as reading USSD result screens, NOT SMS (no SMS permission added).

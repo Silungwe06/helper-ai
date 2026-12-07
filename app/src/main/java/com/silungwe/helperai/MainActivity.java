@@ -39,6 +39,7 @@ import com.silungwe.helperai.offline.OfflinePackDialog;
 import com.silungwe.helperai.offline.OfflinePackManager;
 import com.silungwe.helperai.permissions.PermissionManager;
 import com.silungwe.helperai.settings.AssistantSettings;
+import com.silungwe.helperai.util.CrashLogger;
 import com.silungwe.helperai.ui.ListeningIndicatorView;
 import com.silungwe.helperai.ui.MessageAdapter;
 import com.silungwe.helperai.util.NetworkUtils;
@@ -109,6 +110,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        CrashLogger.install(this);
         setContentView(R.layout.activity_main);
 
         settings = new AssistantSettings(this);
@@ -123,6 +125,10 @@ public class MainActivity extends AppCompatActivity {
         bindViews();
         setupConversationList();
         restoreMemory();
+        String lastCrash = CrashLogger.take(this);
+        if (lastCrash != null) {
+            conversation.add(Message.Role.ERROR, "Helper AI closed unexpectedly last time. Please send this to Claude:\n" + lastCrash);
+        }
         setupListeners();
 
         voice.setListener(voiceListener);
@@ -173,7 +179,16 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onMessageChanged(int index) {
+            public void onMessageChanged(final int index) {
+                if (messageList.isComputingLayout()) {
+                    messageList.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (index < adapter.getItemCount()) adapter.notifyItemChanged(index);
+                        }
+                    });
+                    return;
+                }
                 adapter.notifyItemChanged(index);
                 messageList.scrollToPosition(index);
             }
@@ -530,17 +545,30 @@ public class MainActivity extends AppCompatActivity {
         engine.process(trimmed, conversation.recentForModel(HISTORY_LIMIT), new AssistantEngine.Callback() {
             @Override
             public void onResponse(AssistantResponse response) {
-                handleResponse(response);
+                try {
+                    handleResponse(response);
+                } catch (RuntimeException e) {
+                    CrashLogger.record(MainActivity.this, "handleResponse", e);
+                }
             }
 
             @Override
             public void onStreamDelta(String delta) {
-                handleStreamDelta(delta);
+                try {
+                    handleStreamDelta(delta);
+                } catch (RuntimeException e) {
+                    CrashLogger.record(MainActivity.this, "stream delta", e);
+                }
             }
 
             @Override
             public void onStreamDone(String fullText, String modelLabel) {
-                handleStreamDone(fullText, modelLabel);
+                try {
+                    handleStreamDone(fullText, modelLabel);
+                } catch (RuntimeException e) {
+                    CrashLogger.record(MainActivity.this, "stream done", e);
+                    onSpeechFinished();
+                }
             }
         });
     }

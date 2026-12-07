@@ -47,4 +47,10 @@ public final class PhoneNumbers {
         String d = number.replaceAll("[^0-9]", "");
         return d.length() <= count ? d : d.substring(d.length() - count);
     }
+
+    /** "0977123456" -> "0977 123 456" for display. */
+    public static String pretty(String local) {
+        if (local == null || local.length() != 10) return local == null ? "" : local;
+        return local.substring(0, 4) + " " + local.substring(4, 7) + " " + local.substring(7);
+    }
 }

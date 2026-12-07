@@ -99,7 +99,15 @@ public class OpenAiCompatibleService implements AIService {
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                runChain(myGeneration, chain, system, history, callback);
+                try {
+                    runChain(myGeneration, chain, system, history, callback);
+                } catch (Throwable t) {
+                    com.silungwe.helperai.util.CrashLogger.record(context, "AI request", t);
+                    if (generation.get() == myGeneration) {
+                        callback.onError(new AIException(AIException.Type.UNKNOWN,
+                                "Something went wrong while contacting the AI service."));
+                    }
+                }
             }
         });
     }

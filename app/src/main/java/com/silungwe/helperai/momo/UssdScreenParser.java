@@ -120,6 +120,25 @@ public final class UssdScreenParser {
         }
     }
 
+    private static final Pattern WITHDRAW_FROM = Pattern.compile(
+            "(?is)withdraw\\s+from\\s+(\\d{3,})\\s+([A-Za-z][A-Za-z'.\\- ]{1,60}?)\\s*(?:Note\\b|\\.\\s|\\n|$)");
+
+    /** Agent name shown on "You are about to withdraw from 0573613848 SHARON MALUNGWE Note: ...", or null. */
+    public static String extractAgentName(String text) {
+        if (text == null) return null;
+        Matcher m = WITHDRAW_FROM.matcher(text);
+        if (!m.find()) return null;
+        String n = m.group(2).replaceAll("\\s+", " ").trim();
+        return n.length() < 2 ? null : n;
+    }
+
+    /** Agent number or code shown after "withdraw from", digits only, or null. */
+    public static String extractAgentNumber(String text) {
+        if (text == null) return null;
+        Matcher m = WITHDRAW_FROM.matcher(text);
+        return m.find() ? m.group(1) : null;
+    }
+
     /** Amounts mentioned on the screen (phone numbers excluded). */
     public static List<BigDecimal> extractAmounts(String text) {
         List<BigDecimal> out = new ArrayList<BigDecimal>();

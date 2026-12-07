@@ -224,6 +224,60 @@ public final class TransactionIntentParser {
         return BALANCE.matcher(t).find();
     }
 
+    private static final Pattern WITHDRAW = Pattern.compile(
+            "\\b(withdraw|cash ?out|get cash|take out (some )?(money|cash))\\b");
+    private static final Pattern AGENT_CODE = Pattern.compile(
+            "(?i)\\bagent(?:\\s+(?:code|number|no\\.?))?\\s*(?:is|:|#)?\\s*(\\d[\\d\\s-]{1,13}\\d)");
+    private static final Pattern FROM_NUMBER = Pattern.compile("(?i)\\bfrom\\s+(\\d[\\d\\s-]{1,13}\\d)");
+
+    /** What the user asked for when cashing out at an agent. Fields may be missing. */
+    public static final class WithdrawIntent {
+        public java.math.BigDecimal amount;
+        /** Agent code or number, digits only. */
+        public String agentCode;
+        public MobileNetwork network = MobileNetwork.UNKNOWN;
+    }
+
+    /** "withdraw 200 from agent 0573613848", "cash out", "get cash from an Airtel agent". */
+    public static boolean isWithdrawRequest(String raw) {
+        if (raw == null) return false;
+        String t = raw.toLowerCase(Locale.ROOT);
+        if (t.matches(".*\\b(send|pay|transfer)\\b.*")) return false;
+        return WITHDRAW.matcher(t).find();
+    }
+
+    public static WithdrawIntent parseWithdraw(String raw) {
+        WithdrawIntent w = new WithdrawIntent();
+        if (raw == null) return w;
+        String t = raw;
+        Matcher m = AGENT_CODE.matcher(t);
+        if (m.find()) {
+            w.agentCode = digitsOnly(m.group(1));
+            t = t.substring(0, m.start()) + " " + t.substring(m.end());
+        } else {
+            m = FROM_NUMBER.matcher(t);
+            if (m.find()) {
+                w.agentCode = digitsOnly(m.group(1));
+                t = t.substring(0, m.start()) + " " + t.substring(m.end());
+            }
+        }
+        if (w.agentCode != null && (w.agentCode.length() < 3 || w.agentCode.length() > 12)) w.agentCode = null;
+        w.amount = parseAmountAnswer(t);
+        w.network = MobileNetwork.fromText(raw);
+        return w;
+    }
+
+    /** An answer to "What is the agent's code?": 3 to 12 digits, or null. */
+    public static String parseAgentCode(String raw) {
+        if (raw == null) return null;
+        String d = digitsOnly(raw);
+        return (d.length() >= 3 && d.length() <= 12) ? d : null;
+    }
+
+    private static String digitsOnly(String s) {
+        return s.replaceAll("[^0-9]", "");
+    }
+
     public static boolean isCancel(String raw) {
         String t = lower(raw);
         return t.matches(".*\\b(cancel|abort|never mind|nevermind|forget it|stop)\\b.*")

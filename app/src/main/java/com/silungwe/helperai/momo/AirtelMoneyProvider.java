@@ -74,6 +74,82 @@ public final class AirtelMoneyProvider implements MobileMoneyProvider {
         }
     }
 
+    /** A "please wait" style screen: no menu, no input, nothing to read. Wait for the real one. */
+    private static boolean isInterim(UssdScreen s) {
+        return s.kind == UssdScreen.Kind.INFO && s.options.isEmpty() && !s.hasInput;
+    }
+
+    // ------------------------------------------------------------------ cash out at an Airtel agent
+    // Reference path (from screenshots): main menu "Get Cash" -> "Airtel Agent" -> "Enter Agent Code/Number" ->
+    // "You are about to withdraw from <number> <NAME> ... Enter AMOUNT" -> PIN.
+
+    @Override public boolean supportsWithdraw() { return true; }
+
+    @Override
+    public UssdAction decideWithdraw(FlowContext ctx, UssdScreen s) {
+        if (s.kind == UssdScreen.Kind.PIN_PROMPT) {
+            if (ctx.phase == FlowContext.Phase.W_AFTER) return UssdAction.halt();
+            return UssdAction.fail("Airtel asked for a PIN earlier than expected, so I stopped. "
+                    + "Do not enter your PIN on that screen.");
+        }
+        String lower = s.text.toLowerCase(Locale.ROOT);
+        // The real amount screen says "CASHOUT CANNOT BE REVERSED", and "cannot" looks like an error word.
+        boolean amountPrompt = ctx.phase == FlowContext.Phase.W_AMOUNT && s.hasInput
+                && lower.contains("enter amount") && UssdScreenParser.extractAgentName(s.text) != null;
+        if (s.kind == UssdScreen.Kind.ERROR && !amountPrompt) {
+            return UssdAction.fail("Airtel replied with a problem: " + shorten(s.text));
+        }
+        if (isInterim(s)) return UssdAction.waitForScreen();
+        switch (ctx.phase) {
+            case START: {
+                UssdScreen.Option o = s.find("get cash");
+                if (o == null) o = s.find("cash");
+                if (o == null) return unexpected("the Airtel main menu didn't show Get Cash", s);
+                ctx.phase = FlowContext.Phase.W_MENU;
+                return UssdAction.send(String.valueOf(o.number), UssdAction.Step.MENU);
+            }
+            case W_MENU: {
+                if (s.hasInput && s.options.isEmpty() && lower.contains("agent")) {
+                    ctx.phase = FlowContext.Phase.W_AGENT; // went straight to the agent prompt
+                    return decideWithdraw(ctx, s);
+                }
+                UssdScreen.Option o = s.find("airtel", "agent");
+                if (o == null) return unexpected("the cash out menu didn't show Airtel Agent", s);
+                ctx.phase = FlowContext.Phase.W_AGENT;
+                return UssdAction.send(String.valueOf(o.number), UssdAction.Step.MENU);
+            }
+            case W_AGENT: {
+                if (!s.hasInput || !lower.contains("agent")) return unexpected("expected the agent code prompt", s);
+                ctx.phase = FlowContext.Phase.W_AMOUNT;
+                return UssdAction.send(ctx.agentCode, UssdAction.Step.MENU);
+            }
+            case W_AMOUNT: {
+                if (!s.hasInput || !lower.contains("amount")) return unexpected("expected the amount prompt", s);
+                String name = UssdScreenParser.extractAgentName(s.text);
+                String shown = UssdScreenParser.extractAgentNumber(s.text);
+                if (name == null) {
+                    return UssdAction.fail("I couldn't read the agent's name that Airtel showed, so I cancelled "
+                            + "to be safe. Screen said: " + shorten(s.text));
+                }
+                if (shown != null && shown.length() >= 9 && ctx.agentCode.length() >= 9
+                        && !shown.equals(ctx.agentCode)) {
+                    return UssdAction.fail("Airtel shows agent number " + shown + " but you asked for "
+                            + ctx.agentCode + ", so I cancelled.");
+                }
+                if (ctx.amountTyped) return UssdAction.fail("The amount prompt appeared twice. I did not retype it.");
+                ctx.agentName = name;
+                ctx.amountTyped = true;
+                ctx.phase = FlowContext.Phase.W_AFTER;
+                return UssdAction.send(ctx.amount.stripTrailingZeros().toPlainString(), UssdAction.Step.MENU);
+            }
+            case W_AFTER:
+                if (s.kind == UssdScreen.Kind.CONFIRM) return UssdAction.halt();
+                return unexpected("expected the PIN prompt after the amount", s);
+            default:
+                return UssdAction.fail("Unknown flow state.");
+        }
+    }
+
     // ------------------------------------------------------------------ balance
     // Reference path (from screenshots): main menu "Account/PIN" -> "Check Balance" -> "Please Enter PIN".
 
@@ -89,6 +165,8 @@ public final class AirtelMoneyProvider implements MobileMoneyProvider {
         if (s.kind == UssdScreen.Kind.ERROR) {
             return UssdAction.fail("Airtel replied with a problem: " + shorten(s.text));
         }
+        // Airtel often shows a short "please wait" screen before the PIN prompt: wait for the real one.
+        if (isInterim(s)) return UssdAction.waitForScreen();
         switch (ctx.phase) {
             case START: {
                 UssdScreen.Option o = s.find("account");

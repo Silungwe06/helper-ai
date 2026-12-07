@@ -39,8 +39,10 @@ public class AssistantEngine {
     private final AIService aiService;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private int requestToken;
+    private final Context appContext;
 
     public AssistantEngine(Context context, AIService aiService) {
+        this.appContext = context.getApplicationContext();
         this.commands = new CommandProcessor(context);
         this.money = MobileMoneyManager.get(context);
         this.aiService = aiService;
@@ -55,7 +57,12 @@ public class AssistantEngine {
         final int token = ++requestToken;
 
         // Money requests (and any follow-up answers during one) never reach the cloud AI.
-        final AssistantResponse moneyReply = money.tryHandle(input);
+        AssistantResponse moneyReply = null;
+        try {
+            moneyReply = money.tryHandle(input);
+        } catch (RuntimeException e) {
+            com.silungwe.helperai.util.CrashLogger.record(appContext, "mobile money", e);
+        }
         if (moneyReply != null) {
             deliver(token, callback, moneyReply);
             return;
