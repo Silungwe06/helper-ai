@@ -70,9 +70,17 @@ public class SystemRecognitionEngine implements RecognitionEngine {
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.getPackageName());
         if (onDevice) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                // Hint the recognizer toward the user's contact names (helps "Paul Chanda" over "Port Chanda").
+                ArrayList<String> names = new ArrayList<String>(
+                        new com.silungwe.helperai.momo.ContactResolver(context).biasNames(100));
+                if (!names.isEmpty()) intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, names);
+            } catch (RuntimeException ignored) { }
+        }
 
         smoothedLevel = 0f;
         listening = true;
@@ -208,6 +216,8 @@ public class SystemRecognitionEngine implements RecognitionEngine {
             releaseLater();
             if (callback == null) return;
             String text = firstResult(results);
+            RecognitionAlternatives.set(results == null ? null
+                    : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION));
             if (text.isEmpty()) callback.onError(VoiceRecognitionManager.ErrorType.NO_MATCH);
             else callback.onFinal(text);
         }

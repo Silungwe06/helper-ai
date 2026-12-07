@@ -12,6 +12,7 @@ import android.widget.Toast;
 import androidx.core.content.ContextCompat;
 
 import com.silungwe.helperai.assistant.AssistantResponse;
+import com.silungwe.helperai.voice.RecognitionAlternatives;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -147,6 +148,7 @@ public final class MobileMoneyManager {
         String raw = SpeechFixer.fix(input.trim());
         if (raw.isEmpty()) return null;
         String lower = raw.toLowerCase(Locale.ROOT);
+        nameAlts = nameGuesses(raw);
 
         if (isPinAttempt(raw, lower)) {
             return AssistantResponse.reply("Please don't tell me your PIN. Enter it yourself on the "
@@ -204,6 +206,8 @@ public final class MobileMoneyManager {
     }
 
     private int misses;
+    /** Other names the recognizer may have heard for the current message (best first). */
+    private List<String> nameAlts = new ArrayList<String>();
 
     /** Stages that wait for a name, contact or number, where a stray question should end the request. */
     private boolean canAbandonForChat() {
@@ -436,7 +440,7 @@ public final class MobileMoneyManager {
                         + "find " + spokenName + ". Or just tell me their phone number.",
                         new String[]{Manifest.permission.READ_CONTACTS});
             }
-            List<ContactResolver.Candidate> found = contacts.find(spokenName);
+            List<ContactResolver.Candidate> found = contacts.find(spokenName, nameAlts);
             if (found.isEmpty()) {
                 String missing = spokenName;
                 spokenName = null;
@@ -486,6 +490,22 @@ public final class MobileMoneyManager {
     }
 
     /** Shows the matching contacts as a numbered list and asks which one is meant. */
+    /** The recognizer's other guesses for this message, reduced to the name part where possible. */
+    private List<String> nameGuesses(String raw) {
+        List<String> out = new ArrayList<String>();
+        for (String alt : RecognitionAlternatives.othersFor(raw)) {
+            String name;
+            if (stage == Stage.NONE) {
+                TransactionIntent t = TransactionIntentParser.parse(alt);
+                name = t == null ? null : t.recipientName;
+            } else {
+                name = TransactionIntentParser.parseNameAnswer(alt);
+            }
+            if (name != null && !out.contains(name)) out.add(name);
+        }
+        return out;
+    }
+
     /** "Show me the ones with M": lists the contacts that have a word starting with the letter. */
     private AssistantResponse listByLetter(String letter) {
         String L = letter.toUpperCase(Locale.ROOT);

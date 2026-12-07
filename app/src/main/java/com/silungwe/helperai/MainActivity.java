@@ -42,6 +42,7 @@ import com.silungwe.helperai.settings.AssistantSettings;
 import com.silungwe.helperai.util.CrashLogger;
 import com.silungwe.helperai.ui.ListeningIndicatorView;
 import com.silungwe.helperai.ui.MessageAdapter;
+import com.silungwe.helperai.ui.SafeLinearLayoutManager;
 import com.silungwe.helperai.util.NetworkUtils;
 import com.silungwe.helperai.voice.AudioFocusHelper;
 import com.silungwe.helperai.voice.SpeechOutputManager;
@@ -127,7 +128,9 @@ public class MainActivity extends AppCompatActivity {
         restoreMemory();
         String lastCrash = CrashLogger.take(this);
         if (lastCrash != null) {
-            conversation.add(Message.Role.ERROR, "Helper AI closed unexpectedly last time. Please send this to Claude:\n" + lastCrash);
+            // Keep the bubble short: a bubble taller than the screen stresses RecyclerView's layout.
+            String shortCrash = lastCrash.length() > 700 ? lastCrash.substring(0, 700) + "..." : lastCrash;
+            conversation.add(Message.Role.ERROR, "Helper AI closed unexpectedly last time. Please send this to Claude:\n" + shortCrash);
         }
         setupListeners();
 
@@ -161,36 +164,55 @@ public class MainActivity extends AppCompatActivity {
         handsFreeButton = findViewById(R.id.handsFreeButton);
     }
 
+    private ConversationManager.Listener conversationListener;
+
     private void setupConversationList() {
         adapter = new MessageAdapter(conversation);
-        LinearLayoutManager lm = new LinearLayoutManager(this);
+        SafeLinearLayoutManager lm = new SafeLinearLayoutManager(this);
         lm.setStackFromEnd(true);
+        lm.setRecovery(new SafeLinearLayoutManager.Recovery() {
+            @Override
+            public void onLayoutProblem() {
+                // Rebuild the list on the next frame instead of crashing.
+                messageList.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        adapter.reset();
+                    }
+                });
+            }
+        });
         messageList.setLayoutManager(lm);
         messageList.setAdapter(adapter);
-        if (messageList.getItemAnimator() instanceof SimpleItemAnimator) {
-            ((SimpleItemAnimator) messageList.getItemAnimator()).setSupportsChangeAnimations(false);
-        }
-        conversation.setListener(new ConversationManager.Listener() {
+        // No RecyclerView add/remove/change animations: they are what leaves holders half-detached when
+        // messages arrive in quick succession. The bubbles still fade in from MessageAdapter.
+        messageList.setItemAnimator(null);
+        conversationListener = new ConversationManager.Listener() {
             @Override
-            public void onMessageAdded(int index) {
-                adapter.notifyItemInserted(index);
-                messageList.smoothScrollToPosition(index);
-                updateEmptyState();
+            public void onMessageAdded(final int index) {
+                runWhenListIdle(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (index >= adapter.getItemCount()) {
+                            adapter.reset();
+                        } else {
+                            adapter.notifyItemInserted(index);
+                        }
+                        messageList.scrollToPosition(Math.max(0, adapter.getItemCount() - 1));
+                        updateEmptyState();
+                    }
+                });
             }
 
             @Override
             public void onMessageChanged(final int index) {
-                if (messageList.isComputingLayout()) {
-                    messageList.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (index < adapter.getItemCount()) adapter.notifyItemChanged(index);
-                        }
-                    });
-                    return;
-                }
-                adapter.notifyItemChanged(index);
-                messageList.scrollToPosition(index);
+                runWhenListIdle(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (index < adapter.getItemCount()) adapter.notifyItemChanged(index);
+                        messageList.scrollToPosition(Math.max(0, adapter.getItemCount() - 1));
+                    }
+                });
             }
 
             @Override
@@ -199,16 +221,30 @@ public class MainActivity extends AppCompatActivity {
                 adapter.reset();
                 updateEmptyState();
             }
-        });
+        };
+        conversation.setListener(conversationListener);
         updateEmptyState();
+    }
+
+    /** Runs {@code r} now, or right after the current layout pass when the list is busy laying out. */
+    private void runWhenListIdle(Runnable r) {
+        if (messageList.isComputingLayout()) messageList.post(r);
+        else r.run();
     }
 
     /** Brings back the saved conversation from the last run. */
     private void restoreMemory() {
+        // Add everything silently, then tell the list once: dozens of single inserts plus scrolls before
+        // the first layout is what made RecyclerView lose track of its children.
+        conversation.setListener(null);
         for (Message saved : store.load()) {
             Message added = conversation.add(saved.getRole(), saved.getText());
             added.setModelLabel(saved.getModelLabel());
         }
+        conversation.setListener(conversationListener);
+        adapter.reset();
+        messageList.scrollToPosition(Math.max(0, adapter.getItemCount() - 1));
+        updateEmptyState();
     }
 
     private void saveMemory() {

@@ -33,6 +33,8 @@ public final class ContactResolver {
         public int score;
         /** True when every word the user said matches a word of the contact name exactly. */
         public boolean exact;
+        /** True when every word the user said matched some word of the name (exactly or closely). */
+        public boolean full;
 
         public Candidate(String name, String number) {
             this.name = name;
@@ -51,11 +53,10 @@ public final class ContactResolver {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** Best-matching contacts for {@code query}; empty when nothing matches or permission is missing. */
-    public List<Candidate> find(String query) {
+    /** Every contact that has a valid mobile number (up to 5000). Empty without permission. */
+    private List<Candidate> loadAll() {
         List<Candidate> rows = new ArrayList<Candidate>();
-        if (!hasPermission() || query == null || query.trim().isEmpty()) return rows;
-        String q = query.trim();
+        if (!hasPermission()) return rows;
         Cursor c = null;
         try {
             c = context.getContentResolver().query(
@@ -76,7 +77,41 @@ public final class ContactResolver {
         } finally {
             if (c != null) c.close();
         }
-        return fuzzyRank(q, rows);
+        return rows;
+    }
+
+    /** Best-matching contacts for {@code query}; empty when nothing matches or permission is missing. */
+    public List<Candidate> find(String query) {
+        return find(query, null);
+    }
+
+    /** Like {@link #find(String)} but also tries the recognizer's other guesses at the same words. */
+    public List<Candidate> find(String query, List<String> alternatives) {
+        if (query == null || query.trim().isEmpty()) return new ArrayList<Candidate>();
+        return matchWithAlternatives(query.trim(), alternatives, loadAll());
+    }
+
+    private static List<String> biasCache = new ArrayList<String>();
+    private static long biasCacheTime;
+
+    /**
+     * Contact names to hand to the speech recognizer as hints (Android 13+), so it prefers "Paul Chanda"
+     * over "Port Chanda". Cached for a minute because it runs every time the mic opens.
+     */
+    public List<String> biasNames(int limit) {
+        long now = System.currentTimeMillis();
+        if (now - biasCacheTime < 60000 && !biasCache.isEmpty()) return biasCache;
+        List<String> names = new ArrayList<String>();
+        Set<String> seen = new HashSet<String>();
+        for (Candidate c : loadAll()) {
+            String n = c.name.trim();
+            if (n.length() < 3 || n.length() > 40) continue;
+            if (seen.add(n.toLowerCase(Locale.ROOT))) names.add(n);
+            if (names.size() >= limit) break;
+        }
+        biasCache = names;
+        biasCacheTime = now;
+        return names;
     }
 
     /** Every contact with a word starting with {@code letter}, A-Z by name; empty without permission. */
@@ -121,36 +156,100 @@ public final class ContactResolver {
      */
     public static List<Candidate> fuzzyRank(String query, List<Candidate> rows) {
         String[] qt = tokens(query);
-        List<Candidate> out = new ArrayList<Candidate>();
-        if (qt.length == 0) return out;
+        List<Candidate> full = new ArrayList<Candidate>();
+        List<Candidate> partial = new ArrayList<Candidate>();
+        if (qt.length == 0) return full;
         Set<String> seen = new HashSet<String>();
         String qJoined = join(qt);
         for (Candidate c : rows) {
             String[] nt = tokens(c.name);
             int total = 0;
+            int matched = 0;
+            int strong = 0;
+            int bonus = 0;
             boolean allExact = true;
-            boolean ok = true;
             for (String q : qt) {
                 int best = 0;
                 for (String n : nt) best = Math.max(best, tokenScore(q, n));
-                if (best == 0) { ok = false; break; }
+                if (best == 0) {
+                    allExact = false;
+                    // A misheard word ("Port" for "Paul") often still starts with the same letter.
+                    for (String n : nt) if (n.charAt(0) == q.charAt(0)) { bonus = 1; break; }
+                    continue;
+                }
+                matched++;
+                if (best >= 2) strong++;
                 if (best < 3) allExact = false;
                 total += best;
             }
-            if (!ok) continue;
+            if (matched == 0) continue;
+            boolean all = matched == qt.length;
+            // Partly matching names ("Port Chanda" -> "Paul Chanda Mapalo") need at least one solid word.
+            if (!all && strong == 0) continue;
             if (!seen.add(c.name.toLowerCase(Locale.ROOT) + "|" + c.number)) continue;
             Candidate r = new Candidate(c.name, c.number);
-            r.score = total + (join(nt).equals(qJoined) ? 5 : 0);
-            r.exact = allExact;
-            out.add(r);
+            r.score = total + bonus + (all && join(nt).equals(qJoined) ? 5 : 0);
+            r.full = all;
+            r.exact = all && allExact;
+            (all ? full : partial).add(r);
         }
-        Collections.sort(out, new Comparator<Candidate>() {
+        // Names that match every word beat names that match only some of them.
+        List<Candidate> out = full.isEmpty() ? partial : full;
+        sortByScore(out);
+        return out.size() > 12 ? new ArrayList<Candidate>(out.subList(0, 12)) : out;
+    }
+
+    private static void sortByScore(List<Candidate> list) {
+        Collections.sort(list, new Comparator<Candidate>() {
             @Override
             public int compare(Candidate a, Candidate b) {
                 if (a.score != b.score) return b.score - a.score;
                 return a.name.compareToIgnoreCase(b.name);
             }
         });
+    }
+
+    /**
+     * Matches what the recognizer heard first; when that has no full match, also tries its other guesses
+     * ("Paul Chanda" as the 2nd guess for "Port Chanda"). Anything found through another guess is never
+     * treated as exact, so the user always confirms it. Pure logic.
+     */
+    public static List<Candidate> matchWithAlternatives(String primary, List<String> alternatives,
+                                                        List<Candidate> rows) {
+        List<Candidate> first = fuzzyRank(primary, rows);
+        if (!first.isEmpty() && first.get(0).full) return first;
+
+        List<Candidate> altFull = new ArrayList<Candidate>();
+        List<Candidate> altPartial = new ArrayList<Candidate>();
+        if (alternatives != null) {
+            for (String alt : alternatives) {
+                if (alt == null || alt.trim().isEmpty() || alt.equalsIgnoreCase(primary)) continue;
+                for (Candidate c : fuzzyRank(alt, rows)) (c.full ? altFull : altPartial).add(c);
+            }
+        }
+        List<Candidate> pool = new ArrayList<Candidate>();
+        if (!altFull.isEmpty()) {
+            pool.addAll(altFull);
+        } else {
+            pool.addAll(first);
+            pool.addAll(altPartial);
+        }
+        Map<String, Candidate> best = new LinkedHashMap<String, Candidate>();
+        for (Candidate c : pool) {
+            String key = c.name.toLowerCase(Locale.ROOT) + "|" + c.number;
+            Candidate old = best.get(key);
+            if (old == null || c.score > old.score) {
+                Candidate copy = new Candidate(c.name, c.number);
+                copy.score = c.score + (old != null ? 1 : 0); // heard by more than one guess
+                copy.full = c.full;
+                copy.exact = false;
+                best.put(key, copy);
+            } else {
+                old.score += 1;
+            }
+        }
+        List<Candidate> out = new ArrayList<Candidate>(best.values());
+        sortByScore(out);
         return out.size() > 12 ? new ArrayList<Candidate>(out.subList(0, 12)) : out;
     }
 

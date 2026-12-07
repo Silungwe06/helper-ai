@@ -117,3 +117,14 @@ Fixed in MobileMoneyManager + new pure `ConversationGuards`: (1) a non-pick repl
 lists contacts with a word starting with that letter (ContactResolver.findByLetter); (3) general questions ("How smart are you?") cancel the
 money request and fall through to the normal assistant; filler words (bro, please...) are ignored; "none of them" returns to the name prompt;
 any stage now drops the request after 3 unanswered replies. Not yet seen compiled in CI; MobileMoneyManager has no unit tests (needs Android).
+
+## Heard-names + list crash fix (after 3086a09)
+Name problem: recognizer heard "Port Chanda" for "Paul Chanda"; matcher required EVERY word to match so the contact was missed.
+Now: (1) SystemRecognitionEngine asks for 5 guesses (EXTRA_MAX_RESULTS=5) and stores them in voice/RecognitionAlternatives;
+MobileMoneyManager.nameGuesses() reduces them to names and ContactResolver.matchWithAlternatives() tries them when the first guess has no
+full match; (2) Android 13+ EXTRA_BIASING_STRINGS is filled with up to 100 contact names (ContactResolver.biasNames, cached 60 s);
+(3) partial matches (one solid word, e.g. surname) are shown for confirmation, but a full match always beats partials; anything found through
+another guess or a partial match is never auto-selected (exact=false) so the user confirms "Did you mean...".
+Crash: RecyclerView "Called attach on a child which is not detached". Changes: ui/SafeLinearLayoutManager (catches layout errors, rebuilds list),
+itemAnimator=null, scrollToPosition instead of smoothScroll, restoreMemory adds silently then one reset, crash bubble capped to 700 chars.
+Not seen compiled in CI. Unknown whether EXTRA_BIASING_STRINGS is honoured by the TECNO's recognizer; check with real speech.
