@@ -159,7 +159,7 @@ public final class TransactionIntentParser {
         if (cand.isEmpty() || NAME_STOPLIST.contains(cand)) return null;
         if (cand.matches(".*\\d.*")) return null;
         if (cand.matches(".*\\b(airtel|mtn|zamtel)\\b.*")) return null;
-        return titleCase(cand);
+        return titleCase(ConversationGuards.stripFiller(cand));
     }
 
     // ------------------------------------------------------------------ follow-up answers
@@ -197,7 +197,7 @@ public final class TransactionIntentParser {
                 .replaceAll("\\s+", " ").trim();
         c = c.replaceAll("^(a|an|the|my)\\s+", "").trim();
         if (c.isEmpty() || NAME_STOPLIST.contains(c) || c.matches(".*\\d.*")) return null;
-        return titleCase(c);
+        return titleCase(ConversationGuards.stripFiller(c));
     }
 
     public static boolean isYes(String raw) {

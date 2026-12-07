@@ -110,3 +110,10 @@ editable system prompt (empty = default) and "Things to remember about me" (max 
   (or "Did you mean X?") for the user to choose; the chosen person's other numbers are offered too. `SpeechFixer` repairs common slips
   (air tel, quacha, sand 100, "100 two Paul"). Default system prompt now tells the AI to silently correct hearing mistakes.
 - UNTESTED on phone: all of the above. "Read the messages" was implemented as reading USSD result screens, NOT SMS (no SMS permission added).
+
+## Contact-choice trap fix (after v0.7.0)
+Cause: in AWAIT_CONTACT_CHOICE a reply that was not a pick returned null and the manager just repeated the question forever.
+Fixed in MobileMoneyManager + new pure `ConversationGuards`: (1) a non-pick reply is searched again as a NEW name; (2) "starting with M"
+lists contacts with a word starting with that letter (ContactResolver.findByLetter); (3) general questions ("How smart are you?") cancel the
+money request and fall through to the normal assistant; filler words (bro, please...) are ignored; "none of them" returns to the name prompt;
+any stage now drops the request after 3 unanswered replies. Not yet seen compiled in CI; MobileMoneyManager has no unit tests (needs Android).

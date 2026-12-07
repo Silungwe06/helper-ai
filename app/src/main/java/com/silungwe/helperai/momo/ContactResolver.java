@@ -79,6 +79,42 @@ public final class ContactResolver {
         return fuzzyRank(q, rows);
     }
 
+    /** Every contact with a word starting with {@code letter}, A-Z by name; empty without permission. */
+    public List<Candidate> findByLetter(String letter) {
+        List<Candidate> out = new ArrayList<Candidate>();
+        if (!hasPermission() || letter == null || letter.isEmpty()) return out;
+        Cursor c = null;
+        try {
+            c = context.getContentResolver().query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER},
+                    null, null, null);
+            Set<String> seen = new HashSet<String>();
+            if (c != null) {
+                int count = 0;
+                while (c.moveToNext() && count++ < 5000) {
+                    String name = c.getString(0);
+                    String number = PhoneNumbers.normalize(c.getString(1));
+                    if (name == null || number == null) continue;
+                    if (!ConversationGuards.hasWordStartingWith(name, letter)) continue;
+                    if (seen.add(name.toLowerCase(Locale.ROOT) + "|" + number)) out.add(new Candidate(name, number));
+                }
+            }
+        } catch (SecurityException ignored) {
+            return new ArrayList<Candidate>();
+        } finally {
+            if (c != null) c.close();
+        }
+        Collections.sort(out, new Comparator<Candidate>() {
+            @Override
+            public int compare(Candidate a, Candidate b) {
+                return a.name.compareToIgnoreCase(b.name);
+            }
+        });
+        return out;
+    }
+
     /**
      * Contacts whose name matches {@code query} exactly OR sounds/spells close to it (speech recognition
      * often drops or changes a letter: "Chand" for "Chanda"). Best matches first. Pure logic.

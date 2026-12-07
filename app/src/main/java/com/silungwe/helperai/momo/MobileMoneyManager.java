@@ -161,11 +161,24 @@ public final class MobileMoneyManager {
 
         if (stage != Stage.NONE) {
             if (TransactionIntentParser.isCancel(raw)) return cancelByUser();
+            // A general question or command ("How smart are you?") is not an answer: drop the money
+            // request and let the normal assistant reply, instead of trapping the user in the dialogue.
+            if (canAbandonForChat() && ConversationGuards.isChatQuestion(raw)) {
+                end(State.CANCELLED, null, false, false);
+                Toast.makeText(app, "Money request cancelled.", Toast.LENGTH_SHORT).show();
+                return null;
+            }
             AssistantResponse r = handleAnswer(raw);
-            if (r != null) return r;
+            if (r != null) { misses = 0; return r; }
             if (isCollecting()) {
                 TransactionIntent fresh = TransactionIntentParser.parse(raw);
-                if (fresh != null) return startTransaction(fresh);
+                if (fresh != null) { misses = 0; return startTransaction(fresh); }
+                // Backstop: never repeat the same question forever.
+                if (++misses >= 3) {
+                    end(State.CANCELLED, null, false, false);
+                    return AssistantResponse.reply("I'm not getting that, so I've dropped the money request. "
+                            + "Say send money again whenever you're ready.");
+                }
             }
             return say(reprompt());
         }
@@ -190,6 +203,14 @@ public final class MobileMoneyManager {
         return stage != Stage.NONE || mentionsPin;
     }
 
+    private int misses;
+
+    /** Stages that wait for a name, contact or number, where a stray question should end the request. */
+    private boolean canAbandonForChat() {
+        return stage == Stage.AWAIT_RECIPIENT || stage == Stage.AWAIT_CONTACT_CHOICE
+                || stage == Stage.AWAIT_NUMBER_CHOICE || stage == Stage.AWAIT_CONTACT_PERMISSION;
+    }
+
     private boolean isCollecting() {
         return stage != Stage.NONE && stage != Stage.USSD_RUNNING && stage != Stage.AWAIT_FINAL
                 && stage != Stage.AWAIT_BALANCE;
@@ -212,6 +233,7 @@ public final class MobileMoneyManager {
     }
 
     private void resetTxn() {
+        misses = 0;
         spokenName = null; contactName = null; number = null; amount = null;
         recipientNetwork = MobileNetwork.UNKNOWN; recipientHint = MobileNetwork.UNKNOWN; hintAsked = false;
         senderPref = MobileNetwork.UNKNOWN; sim = null; provider = null; flow = null;
@@ -250,13 +272,24 @@ public final class MobileMoneyManager {
             case AWAIT_CONTACT_CHOICE: {
                 int i = pickCandidate(raw);
                 if (i < 0 && choices.size() == 1 && TransactionIntentParser.isYes(raw)) i = 0;
-                if (i < 0 && choices.size() == 1 && TransactionIntentParser.isNo(raw)) {
+                if (i < 0 && (ConversationGuards.isNoneOfThem(raw)
+                        || (choices.size() == 1 && TransactionIntentParser.isNo(raw)))) {
                     choices.clear();
                     spokenName = null;
                     stage = Stage.AWAIT_RECIPIENT;
                     return say("Okay. Say the name again, or tell me the phone number.");
                 }
-                if (i < 0) return null;
+                if (i < 0) {
+                    String letter = ConversationGuards.parseLetterFilter(raw);
+                    if (letter != null) return listByLetter(letter);
+                    // Not one of the choices: treat the reply as a NEW name and search the contacts again.
+                    String again = TransactionIntentParser.parseNameAnswer(raw);
+                    if (again == null) return null;
+                    choices.clear();
+                    number = null;
+                    spokenName = again;
+                    return advance();
+                }
                 ContactResolver.Candidate c = choices.get(i);
                 contactName = c.name; spokenName = c.name; number = c.number;
                 carry = "Okay, " + c.name + ". ";
@@ -346,7 +379,7 @@ public final class MobileMoneyManager {
                     ? "How much should I withdraw? For example, two hundred kwacha."
                     : "How much should I send? For example, one hundred kwacha.";
             case AWAIT_AGENT: return "What is the agent's code or number? Say the digits.";
-            case AWAIT_CONTACT_CHOICE: return "Which contact do you mean? Say first, second or the name.";
+            case AWAIT_CONTACT_CHOICE: return "Which contact do you mean? Say first, second, the name, or something like starting with M.";
             case AWAIT_NUMBER_CHOICE: return "Which number? Say first, second, or the last digits.";
             case AWAIT_SENDER_SIM: return "Which service should I use: Airtel, MTN or Zamtel?";
             case AWAIT_RECIPIENT_NETWORK: return recipientHint.isKnown()
@@ -453,6 +486,30 @@ public final class MobileMoneyManager {
     }
 
     /** Shows the matching contacts as a numbered list and asks which one is meant. */
+    /** "Show me the ones with M": lists the contacts that have a word starting with the letter. */
+    private AssistantResponse listByLetter(String letter) {
+        String L = letter.toUpperCase(Locale.ROOT);
+        List<ContactResolver.Candidate> all = contacts.findByLetter(letter);
+        if (all.isEmpty()) {
+            return say("I couldn't find any contacts starting with " + L + ". Say another letter or a name.");
+        }
+        lastFound = all;
+        List<ContactResolver.Candidate> per = distinctByName(all);
+        int total = per.size();
+        if (total > 5) per = new ArrayList<ContactResolver.Candidate>(per.subList(0, 5));
+        choices = per;
+        stage = Stage.AWAIT_CONTACT_CHOICE;
+        StringBuilder sb = new StringBuilder(total > 5
+                ? "You have " + total + " contacts with " + L + ". The first five are: "
+                : "Contacts with " + L + ": ");
+        for (int i = 0; i < per.size(); i++) {
+            if (i > 0) sb.append(i == per.size() - 1 ? " and " : ", ");
+            sb.append(per.get(i).name);
+        }
+        sb.append(total > 5 ? ". Say the name, or give me more letters." : ". Which one?");
+        return say(sb.toString());
+    }
+
     private AssistantResponse askContactChoice(String heard, List<ContactResolver.Candidate> list) {
         StringBuilder shown = new StringBuilder();
         StringBuilder spoken = new StringBuilder();
