@@ -150,3 +150,14 @@ Open it from Settings -> "USSD Intelligence", or by voice: "learn USSD", "show t
 - UNTESTED on a phone: everything Android-side. Check on the Spark 20: permissions prompt, SIM list, whether sendUssdRequest answers for *115#, whether shortcut codes work,
   whether the USSD pop-up package is read by the reader (same Transsion/Android 13 "Allow restricted settings" caveat as the momo service).
 - Two accessibility services now exist; the user may need to enable the reader separately.
+
+## v0.8.1 – USSD browse joins the assistant  [commit 6c85757, run 47891369807 green]
+- `AssistantEngine.process` now tries `UssdBrowseManager` after the mobile-money flow and before local commands/AI.
+  "Show me the data packages / bundles / plans / offers" (also "what are the Airtel data bundles") reads the LIVE USSD menu, answers in chat and aloud when it arrives.
+- Read-only rules (`core/UssdBrowseLogic`, 8 tests): follows options towards the topic (max 3 levels); never follows send/transfer/withdraw/pay/loan/PIN/confirm labels;
+  never follows anything that looks like a product or price (500MB, K10...); stops there and reports. Never answers prompts. Buy/balance/usage phrasing is NOT handled here.
+- Uses the SIM's operator (or the one named). Tries up to 3 services of that operator. Live menus are saved into the learned DB too.
+- Needs: CALL_PHONE granted (via USSD Intelligence screen), a service whose code actually reaches the bundles menu. Airtel Money (*115#) may NOT list data bundles:
+  if not found it says so and asks the user to Add service with the code they dial for bundles. No bundle codes are hardcoded.
+- UNTESTED on a phone. 25 core tests pass locally and in CI. Unknown: does the network honour shortcut codes, and does a momo automation session running at the same time clash with sendUssdRequest.
+- Next: unify momo.UssdSessionManager with ussd.UssdSessionManager; let momo flows reuse learned paths; "buy bundle" flow (user-confirmed, PIN by user) only after real-device testing.
