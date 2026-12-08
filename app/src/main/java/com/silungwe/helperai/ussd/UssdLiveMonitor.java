@@ -59,7 +59,8 @@ public class UssdLiveMonitor {
                         + (o.type == UssdDatabase.Observation.Type.CHANGED ? " - " + o.summary : "");
             }
         } else {
-            status = "Saw a " + menu.kind + " screen" + (UssdSecurityManager.mustStopAutomation(menu) ? " (needs you)." : ".");
+            status = "Saw " + com.silungwe.helperai.ussd.core.UssdReplyClassifier.describe(menu.kind)
+                    + (UssdSecurityManager.mustStopAutomation(menu) ? " (needs you)." : ".");
         }
         lastStatus = status;
         final String s = status;

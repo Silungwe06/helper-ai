@@ -181,10 +181,24 @@ public class UssdBrowseManager {
             startService();
             return;
         }
+        boolean transport = false;
         StringBuilder sb = new StringBuilder("I couldn't find " + topic.name + " this way. ");
-        for (String t : tried) sb.append(t).append(". ");
-        sb.append("If the packages live behind a different USSD code (the one you dial for bundles), "
-                + "add it in USSD Intelligence > Add service and ask again.");
+        for (String t : tried) {
+            sb.append(com.silungwe.helperai.ussd.core.UssdReplyClassifier.tidy(t)).append(". ");
+            if (com.silungwe.helperai.ussd.core.UssdReplyClassifier.isTransportFailure(t)) transport = true;
+        }
+        if (!session.hasPhoneStatePermission()) {
+            sb.append("I can't see which SIM is which, so I may have used the wrong one. Allow SIM info in "
+                    + "USSD Intelligence. ");
+        }
+        if (transport) {
+            sb.append("The network didn't give me a menu to read. Check the SIM is the right one for this service, "
+                    + "that \"Helper AI USSD reader\" is on in Accessibility settings, and that no other USSD "
+                    + "session is open (wait a minute), then ask again.");
+        } else {
+            sb.append("If the packages live behind a different USSD code (the one you dial for bundles), "
+                    + "add it in USSD Intelligence > Add service and ask again.");
+        }
         finish(sb.toString());
     }
 

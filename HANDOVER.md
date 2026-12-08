@@ -161,3 +161,17 @@ Open it from Settings -> "USSD Intelligence", or by voice: "learn USSD", "show t
   if not found it says so and asks the user to Add service with the code they dial for bundles. No bundle codes are hardcoded.
 - UNTESTED on a phone. 25 core tests pass locally and in CI. Unknown: does the network honour shortcut codes, and does a momo automation session running at the same time clash with sendUssdRequest.
 - Next: unify momo.UssdSessionManager with ussd.UssdSessionManager; let momo flows reuse learned paths; "buy bundle" flow (user-confirmed, PIN by user) only after real-device testing.
+
+## v0.8.2 – USSD "network rejected the request (code -1)" fix
+Screenshots (Spark 20, Airtel): learning `*115#` failed every time with code -1 and sometimes with an ERROR "reply"; "show me the data bundle menu" failed the same way.
+Cause (probable, NOT confirmed on the phone): TelephonyManager.sendUssdRequest is refused by this phone/network combination (code -1 = generic failure) or returns the system's
+"Connection problem or invalid MMI code" text as if it were an answer. There was no fallback and the real text was never shown.
+Changes: `UssdSessionManager.send` now tries the API first, then on failure OR error-text reply falls back ONCE to dialling the code normally (ACTION_CALL on the chosen SIM's
+PhoneAccountHandle; refuses on dual-SIM if the SIM can't be identified) and reads the pop-up with the read-only `UssdAccessibilityService`, which hands the text over
+(`deliverFromReader`) and presses BACK to close it. It only does this for a request the app itself dialled; pop-ups you open yourself are untouched. Needs: CALL_PHONE and
+"Helper AI USSD reader" enabled (with the Android 13 "Allow restricted settings" step). New pure `core/UssdReplyClassifier` (6 tests): placeholder detection ("USSD code running..."),
+error-reply detection, safe excerpt (ERROR replies only; never balances/PIN/recipient screens), wording helpers.
+Messages: unreadable-root failure now quotes what the network said; browse failures no longer print ".." and explain transport trouble (SIM, reader, open session) instead of
+suggesting a bundle code; live status says "an error screen" not "a ERROR screen".
+UNTESTED on a phone. If it still fails: read the new "The network said: ..." text in the failure message and send it. Also check the Airtel SIM is selected in USSD Intelligence,
+no other USSD session is open (wait ~1 min), and the reader service is on. Core tests: 31 pass locally (UssdCoreTest 17, UssdBrowseLogicTest 8, new 6).

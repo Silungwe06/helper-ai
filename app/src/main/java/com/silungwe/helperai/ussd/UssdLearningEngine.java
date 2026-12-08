@@ -149,8 +149,12 @@ public class UssdLearningEngine {
 
         if (steps.isEmpty() && !menu.isReliablyReadable()) {
             db.logFailure(serviceId, path, code, "unreadable root: " + menu.kind);
-            finish("I couldn't read a numbered menu from the first response (" + menu.kind
-                    + "). Nothing was saved. Try again or open it manually.", false);
+            String said = com.silungwe.helperai.ussd.core.UssdReplyClassifier.safeExcerpt(menu, 140);
+            finish("I couldn't read a numbered menu from the first response ("
+                    + com.silungwe.helperai.ussd.core.UssdReplyClassifier.describe(menu.kind) + ")."
+                    + (said.isEmpty() ? "" : " The network said: \"" + said + "\".")
+                    + " Nothing was saved. If another USSD session is still open, wait a minute and try again, "
+                    + "or open the menu yourself and I'll read it.", false);
             return;
         }
         UssdMenu parent = steps.isEmpty() ? null : menusByPath.get(join(steps.subList(0, steps.size() - 1)));
