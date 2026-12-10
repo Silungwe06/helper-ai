@@ -85,8 +85,10 @@ public class UssdAccessibilityService extends AccessibilityService {
         collect(root, sb, 0);
         String text = sb.toString().trim();
         if (text.isEmpty()) return;
-        if (UssdSessionManager.deliverFromReader(text)) {
-            // The reply we dialled for has been captured: close the pop-up so the session ends.
+        int handled = UssdSessionManager.deliverFromReader(text, typer);
+        if (handled == UssdSessionManager.KEEP_OPEN) return;
+        if (handled == UssdSessionManager.CLOSE) {
+            // The reply we dialled for has been captured (or the walk stopped): close the pop-up so the session ends.
             main.postDelayed(new Runnable() {
                 @Override
                 public void run() {
@@ -96,6 +98,44 @@ public class UssdAccessibilityService extends AccessibilityService {
             return;
         }
         UssdLiveMonitor.get(this).onScreenText(text);
+    }
+
+    /**
+     * Types ONE menu number into the pop-up that the app itself dialled and presses Send. Only used while the app is
+     * walking a menu it has checked step by step; refuses password fields, and never reads what is in the field.
+     */
+    private final UssdSessionManager.Typer typer = new UssdSessionManager.Typer() {
+        @Override
+        public boolean typeAndSend(String digits) {
+            if (digits == null || !digits.matches("\\d{1,2}")) return false;
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) return false;
+            AccessibilityNodeInfo[] found = new AccessibilityNodeInfo[2];
+            findControls(root, found, 0);
+            AccessibilityNodeInfo input = found[0];
+            AccessibilityNodeInfo send = found[1];
+            if (input == null || send == null || input.isPassword()) return false;
+            android.os.Bundle args = new android.os.Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, digits);
+            if (!input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false;
+            return send.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+    };
+
+    /** found[0] = the input field, found[1] = the Send/OK button (never Cancel). */
+    private void findControls(AccessibilityNodeInfo n, AccessibilityNodeInfo[] found, int depth) {
+        if (n == null || depth > 20) return;
+        CharSequence cls = n.getClassName();
+        String c = cls == null ? "" : cls.toString();
+        if (n.isEditable() || c.contains("EditText")) {
+            if (found[0] == null) found[0] = n;
+        } else if (c.contains("Button")) {
+            CharSequence t = n.getText();
+            String l = t == null ? "" : t.toString().trim().toLowerCase(java.util.Locale.ROOT);
+            if (found[1] == null && (l.equals("send") || l.equals("ok") || l.equals("reply") || l.equals("submit")
+                    || l.equals("continue"))) found[1] = n;
+        }
+        for (int i = 0; i < n.getChildCount(); i++) findControls(n.getChild(i), found, depth + 1);
     }
 
     private void collect(AccessibilityNodeInfo node, StringBuilder sb, int depth) {

@@ -194,3 +194,12 @@ UNTESTED on a phone. Core tests: 40 pass locally (UssdCoreTest 17, BrowseLogic 8
 - Withdraw: the amount-screen logic was already correct (the exact screenshot text parses to ERROR+input+agent name and is accepted in W_AMOUNT). Suspected cause of "number typed, amount not": Android dropped the window event for the amount screen. `UssdAutomationService` now has a watchdog that re-reads the window every 1.2 s (max 12) after each send while waiting; already-handled text is ignored so it cannot type twice. NOT reproduced; if it recurs say "ussd log" in chat and send the output.
 - `ARCHITECTURE.md` added for review (request path, packages, safety rules, weak points, proposal for one `LocalIntentRouter`).
 UNTESTED on a phone. Core tests pass locally.
+
+## v0.8.5 – real step-by-step USSD navigation (fixes "asked for ikali, it didn't enter" and "not learning")
+Screenshots: "Show me ikali" produced `data packages > Ikali > Ikali > Ikali` with the ROOT menu each time; USSD Intelligence history only LIVE_UNCHANGED, "Nothing learned".
+Cause: every level was requested as a one-shot shortcut code (`*117*1#`); Airtel ignores it and returns the root menu, so nothing deeper was ever reached, browse stored the root under deeper paths, and Discover could not learn past level 1. Live reading only refreshes menus already stored; it never creates them.
+- `UssdSessionManager.open(sub, entry, path, cb)`: with reader + call permission it dials the entry code once and `UssdAccessibilityService.typer` types one menu number per screen (`UssdSessionManager.deliverFromReader(text, typer)` returns NOT_MINE/KEEP_OPEN/CLOSE). `core/UssdStepGuard` (3 tests) refuses to type for transaction/loan/PIN/product/missing options and for non-menu screens; stops and closes the pop-up. 25 s timeout per step. Browse, follow-ups, Discover and live navigation all use `open`.
+- Same-menu-again detection (browse + follow-ups) so a ignored shortcut is reported and never stored.
+- Reader description string now says it may type plain menu numbers; it still never types amounts/numbers/PINs and never reads input fields.
+- To learn Ikali: USSD Intelligence > Service > "Ikali Data and Voice *117#" > Discover. (The screen shows stored menus only for the SELECTED service; the screenshot had Airtel Money selected.) Reader must be ON.
+UNTESTED on a phone. Unknown: whether HiOS lets ACTION_SET_TEXT/click work on the USSD dialog from this service (Airtel Money automation already does it from the other service, so likely yes). Core tests pass locally.

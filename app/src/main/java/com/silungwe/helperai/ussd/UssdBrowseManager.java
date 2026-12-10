@@ -66,6 +66,7 @@ public class UssdBrowseManager {
     private UssdMenu ctxMenu;
     private long ctxTime;
     private String pendingDial;
+    private String lastRaw = "";
 
     private UssdBrowseManager(Context c) {
         db = UssdDatabase.get(c);
@@ -136,6 +137,7 @@ public class UssdBrowseManager {
     }
 
     private void startService() {
+        lastRaw = "";
         path.clear();
         labels.clear();
         step(token);
@@ -149,7 +151,7 @@ public class UssdBrowseManager {
             nextService("the entry code for " + svc.name + " isn't a plain USSD code");
             return;
         }
-        session.send(subId, code, new UssdSessionManager.Callback() {
+        session.open(subId, svc.entryCode, new ArrayList<Integer>(path), new UssdSessionManager.Callback() {
             @Override
             public void onResponse(String text) {
                 if (my != token || !running) return;
@@ -169,6 +171,14 @@ public class UssdBrowseManager {
         UssdMenu menu = UssdMenuParser.parse(text);
         String where = join();
         if (menu.kind == UssdMenu.Kind.MENU && menu.isReliablyReadable()) {
+            if (!path.isEmpty() && menu.raw.equals(lastRaw)) {
+                // Same screen again: the phone ignored the step. Never store it under the deeper path.
+                finish("The network showed the same menu again, so it didn't open \"" + labels.get(labels.size() - 1)
+                        + "\". Turn on \"Helper AI USSD reader\" in Accessibility settings so I can open menus step by step, "
+                        + "or open it yourself and I'll read it. I haven't selected or bought anything.");
+                return;
+            }
+            lastRaw = menu.raw;
             db.saveObservation(svc.id, subId, where, menu);
             boolean stopHere = UssdBrowseLogic.hasProducts(menu)
                     || (!path.isEmpty() && UssdBrowseLogic.titleMatches(menu, topic.keywords));
@@ -412,12 +422,17 @@ public class UssdBrowseManager {
         running = true;
         done = d;
         final int my = ++token;
-        session.send(subId, code, new UssdSessionManager.Callback() {
+        session.open(subId, svc.entryCode, np, new UssdSessionManager.Callback() {
             @Override
             public void onResponse(String text) {
                 if (my != token || !running) return;
                 UssdMenu menu = UssdMenuParser.parse(text);
                 if (menu.kind == UssdMenu.Kind.MENU && menu.isReliablyReadable()) {
+                    if (np.size() > path.size() && ctxMenu != null && menu.raw.equals(ctxMenu.raw)) {
+                        finish("The network showed the same menu again, so it didn't open \"" + nl.get(nl.size() - 1)
+                                + "\". Turn on \"Helper AI USSD reader\" so I can open menus step by step. Nothing was selected.");
+                        return;
+                    }
                     path.clear();
                     path.addAll(np);
                     labels.clear();

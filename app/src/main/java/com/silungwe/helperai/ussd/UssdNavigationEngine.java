@@ -55,7 +55,7 @@ public class UssdNavigationEngine {
         }
         final String parentCode = UssdNavigationPlanner.buildCode(plan.entryCode, plan.parentNumbers());
         final String parentPath = parentPath(plan);
-        session.send(subId, parentCode, new UssdSessionManager.Callback() {
+        session.open(subId, plan.entryCode, plan.parentNumbers(), new UssdSessionManager.Callback() {
             @Override
             public void onResponse(String text) {
                 UssdMenu live = UssdMenuParser.parse(text);

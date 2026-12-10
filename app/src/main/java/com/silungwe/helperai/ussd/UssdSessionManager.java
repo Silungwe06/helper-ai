@@ -18,7 +18,10 @@ import androidx.core.content.ContextCompat;
 import com.silungwe.helperai.momo.NetworkDetectionManager;
 import com.silungwe.helperai.ussd.core.UssdMenu;
 import com.silungwe.helperai.ussd.core.UssdMenuParser;
+import com.silungwe.helperai.ussd.core.UssdBrowseLogic;
 import com.silungwe.helperai.ussd.core.UssdNavigationPlanner;
+import com.silungwe.helperai.ussd.core.UssdOption;
+import com.silungwe.helperai.ussd.core.UssdSecurityManager;
 import com.silungwe.helperai.ussd.core.UssdReplyClassifier;
 
 import java.util.ArrayList;
@@ -114,6 +117,45 @@ public class UssdSessionManager {
         return sb.toString();
     }
 
+    /** Reader hands this to the session so a typed step can be entered into the pop-up. */
+    public interface Typer {
+        /** Types digits into the pop-up's input and presses Send. False when there is no safe input to use. */
+        boolean typeAndSend(String digits);
+    }
+
+    public static final int NOT_MINE = 0;
+    /** The reader should leave the pop-up open: a step was typed or the screen is still loading. */
+    public static final int KEEP_OPEN = 1;
+    /** The request is finished: the reader should close the pop-up. */
+    public static final int CLOSE = 2;
+
+    /**
+     * Opens the menu at {@code path} under {@code entryCode} and returns the screen text. With the reader on it dials the
+     * entry code once and types each menu number itself (only after checking the option is a plain, non-transaction
+     * menu entry); otherwise it falls back to the one-shot shortcut code (e.g. *117*1#), which many networks ignore.
+     */
+    public void open(int subId, String entryCode, List<Integer> path, Callback cb) {
+        if (path == null || path.isEmpty()) {
+            send(subId, entryCode, cb);
+            return;
+        }
+        if (busy) {
+            cb.onFailure("Another USSD request is still running.");
+            return;
+        }
+        if (UssdNavigationPlanner.isValidUssdCode(entryCode) && Build.VERSION.SDK_INT >= 26 && hasTelephony()
+                && canUseDialer()) {
+            viaDialerTyped(subId, entryCode, new ArrayList<Integer>(path), cb);
+            return;
+        }
+        String code = UssdNavigationPlanner.buildCode(entryCode, path);
+        if (code == null) {
+            cb.onFailure("I can't build a safe code for that path.");
+            return;
+        }
+        send(subId, code, cb);
+    }
+
     public void send(final int subId, final String code, final Callback cb) {
         if (busy) {
             cb.onFailure("Another USSD request is still running.");
@@ -207,6 +249,9 @@ public class UssdSessionManager {
         final UssdSessionManager owner;
         final Callback cb;
         Runnable timeout;
+        List<Integer> path;
+        int idx;
+        String lastText = "";
 
         DialerRequest(UssdSessionManager owner, Callback cb) {
             this.owner = owner;
@@ -273,23 +318,85 @@ public class UssdSessionManager {
         return sims.size() > 1 ? null : i;
     }
 
+    private void viaDialerTyped(int subId, String entryCode, List<Integer> path, final Callback cb) {
+        final Intent call = buildDialIntent(subId, entryCode);
+        if (call == null) {
+            cb.onFailure("I couldn't tell which SIM to dial on. Set the SIM for this network as your default for calls and try again.");
+            return;
+        }
+        busy = true;
+        final DialerRequest req = new DialerRequest(this, cb);
+        req.path = path;
+        armTimeout(req);
+        pendingDialer = req;
+        try {
+            context.startActivity(call);
+        } catch (RuntimeException e) {
+            pendingDialer = null;
+            handler.removeCallbacks(req.timeout);
+            busy = false;
+            cb.onFailure("I couldn't start the dialer (" + e.getClass().getSimpleName() + ").");
+        }
+    }
+
+    private void armTimeout(final DialerRequest req) {
+        if (req.timeout != null) handler.removeCallbacks(req.timeout);
+        req.timeout = new Runnable() {
+            @Override
+            public void run() {
+                if (pendingDialer != req) return;
+                pendingDialer = null;
+                busy = false;
+                req.cb.onFailure("No readable reply appeared on screen in time"
+                        + (req.path != null ? " (stopped at step " + (req.idx + 1) + " of " + req.path.size() + ")" : "") + ".");
+            }
+        };
+        handler.postDelayed(req.timeout, DIALER_TIMEOUT_MS);
+    }
+
     /**
-     * Called by the read-only reader for every screen text it sees. Returns true when the text answered a
-     * pending dialer request (the reader then closes the pop-up and must not treat it as a user-opened menu).
+     * Called by the reader for every screen text it sees. NOT_MINE: ordinary screen. KEEP_OPEN: the app handled it
+     * (typed a menu number or ignored a repeat). CLOSE: the request finished, close the pop-up.
      */
-    public static boolean deliverFromReader(final String text) {
+    public static int deliverFromReader(final String text, Typer typer) {
         final DialerRequest r = pendingDialer;
-        if (r == null || UssdReplyClassifier.isPlaceholder(text)) return false;
+        if (r == null || UssdReplyClassifier.isPlaceholder(text)) return NOT_MINE;
+        if (r.path != null && r.idx < r.path.size()) {
+            if (text.equals(r.lastText)) return KEEP_OPEN;
+            UssdMenu menu = UssdMenuParser.parse(text);
+            int number = r.path.get(r.idx);
+            String problem = com.silungwe.helperai.ussd.core.UssdStepGuard.problem(menu, number);
+            if (problem == null && !typer.typeAndSend(String.valueOf(number))) problem = "I couldn't find the input box";
+            if (problem != null) {
+                finishDialer(r, null, "I stopped at step " + (r.idx + 1) + ": " + problem + ". Nothing was bought or sent.");
+                return CLOSE;
+            }
+            r.lastText = text;
+            r.idx++;
+            r.owner.handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (pendingDialer == r) r.owner.armTimeout(r);
+                }
+            });
+            return KEEP_OPEN;
+        }
+        if (r.path != null && text.equals(r.lastText)) return KEEP_OPEN;
+        finishDialer(r, text, null);
+        return CLOSE;
+    }
+
+    private static void finishDialer(final DialerRequest r, final String text, final String failure) {
         pendingDialer = null;
         r.owner.handler.post(new Runnable() {
             @Override
             public void run() {
                 r.owner.handler.removeCallbacks(r.timeout);
                 r.owner.busy = false;
-                r.cb.onResponse(text);
+                if (text != null) r.cb.onResponse(text);
+                else r.cb.onFailure(failure);
             }
         });
-        return true;
     }
 
     private void done() {

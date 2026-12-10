@@ -90,5 +90,5 @@
 
     <string name="ussd_open">USSD Intelligence</string>
     <string name="ussd_reader_label">Helper AI USSD reader</string>
-    <string name="ussd_reader_description">Reads the text of the phone\'s USSD pop-up so Helper AI can recognise menus you open yourself. It never taps, types or reads input and PIN fields.</string>
+    <string name="ussd_reader_description">Reads the text of the phone\'s USSD pop-up so Helper AI can recognise menus. When you ask Helper AI to browse a menu, it may type a plain menu number to open the next menu. It never types amounts, numbers or PINs, and never reads input or PIN fields.</string>
 </resources>

@@ -1,4 +1,4 @@
-# Helper AI architecture (v0.8.4)
+# Helper AI architecture (v0.8.5)
 
 Android, Java + XML, minSdk 26, package `com.silungwe.helperai`. Voice in/out, cloud chat model, and a LOCAL rules layer that handles phone actions (money, USSD) so the chat model never performs or pretends to perform them.
 
@@ -41,6 +41,7 @@ Order matters: stateful local handlers come first so a reply like "1", "yes" or 
 
 - Storage: `UssdDatabase` (SQLite `ussd.db`): operators, services (entry code only), menu_nodes, menu_options, raw_responses, versions, nav_history, failed_attempts. Built-in services are re-inserted if missing on every open (Airtel Money `*115#`, Ikali Data and Voice `*117#`). Menus are never hard-coded; they are learned or read live.
 - Transport: `ussd.UssdSessionManager.send` tries `TelephonyManager.sendUssdRequest`; on failure/error text it falls back once to dialling the code and reading the pop-up with `UssdAccessibilityService` (read-only; presses BACK only on a pop-up the app itself dialled).
+- Multi-level navigation: `UssdSessionManager.open(sub, entryCode, path)` dials the entry code ONCE and, through `UssdAccessibilityService`, types one menu number per screen. Before each number `core/UssdStepGuard` checks the screen is a plain readable menu and the option is not a transaction/purchase/product/PIN item; otherwise it stops and closes the pop-up. Shortcut codes (`*117*1#`) are only a fallback and a repeated screen is detected as "shortcut ignored" and never stored. This is the one place the reader types (menu numbers only; never amounts, phone numbers or PINs).
 - `UssdBrowseManager` (the conversational part):
   - Topic: `UssdBrowseLogic.parseTopic` maps bundle/package/pack/data/minutes/voice/offers/promos/Ikali/Soche wording to a topic with label keywords. Balance, usage, loan, send, airtime, timers, "call mom" are excluded.
   - Routing: bundle topics use only the bundle service (`*117#`), never Airtel Money.

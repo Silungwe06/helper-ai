@@ -116,7 +116,7 @@ public class UssdLearningEngine {
         }
         requests++;
         progress("Reading " + code + " ...", "LEARNING");
-        session.send(subId, code, new UssdSessionManager.Callback() {
+        session.open(subId, entryCode, steps, new UssdSessionManager.Callback() {
             @Override
             public void onResponse(String text) {
                 handle(steps, path, code, text);
