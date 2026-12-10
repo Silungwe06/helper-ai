@@ -36,7 +36,15 @@ public class UssdAutomationService extends AccessibilityService {
     private final Runnable readRunnable = new Runnable() {
         @Override
         public void run() {
-            readAndAct();
+            try {
+                readAndAct();
+            } catch (Throwable t) {
+                try {
+                    com.silungwe.helperai.util.CrashLogger.record(UssdAutomationService.this, "ussd automation read", t);
+                } catch (Throwable ignored) {
+                    // never throw from here
+                }
+            }
         }
     };
 
@@ -93,6 +101,20 @@ public class UssdAutomationService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
+        try {
+            handleEvent(event);
+        } catch (Throwable t) {
+            // An exception escaping an accessibility service makes Android switch it off.
+            try {
+                com.silungwe.helperai.util.CrashLogger.record(this, "ussd automation", t);
+            } catch (Throwable ignored) {
+                // never throw from here
+            }
+        }
+    }
+
+    private void handleEvent(AccessibilityEvent event) {
+        if (event == null) return;
         MobileMoneyManager mm = MobileMoneyManager.get(this);
         // Outside an armed session, or once halted at the PIN screen, never touch any window.
         if (!mm.isUssdSessionActive() || mm.isUssdHalted()) return;

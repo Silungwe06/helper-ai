@@ -93,6 +93,10 @@ public class OpenAiCompatibleService implements AIService {
         String profile = settings.getUserProfile();
         final String system = settings.getSystemPrompt()
                 + (profile.isEmpty() ? "" : " What the user wants you to remember about them: " + profile)
+                + " You cannot dial USSD codes, read phone menus, select options, buy bundles or move money yourself; "
+                + "the app does that with its own tools. Never claim you selected or bought anything, and never invent USSD "
+                + "menus, packages or prices. If the user seems to want a USSD action, say you couldn't carry it out and ask "
+                + "them to say, for example, \"show me the data packages\" or an option number."
                 + " Current date and time on the device: "
                 + DateFormat.getDateTimeInstance().format(new Date()) + ".";
 

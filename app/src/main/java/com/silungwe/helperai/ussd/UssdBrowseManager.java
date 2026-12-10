@@ -9,6 +9,7 @@ import com.silungwe.helperai.ussd.core.UssdMenu;
 import com.silungwe.helperai.ussd.core.UssdMenuParser;
 import com.silungwe.helperai.ussd.core.UssdNavigationPlanner;
 import com.silungwe.helperai.ussd.core.UssdOption;
+import com.silungwe.helperai.ussd.core.UssdSecurityManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +25,15 @@ public class UssdBrowseManager {
 
     public interface Done {
         void on(String text);
+
+        /** Reply plus a USSD code the user may open in the phone dialer (they confirm and enter any PIN themselves). */
+        default void onDial(String text, String code) {
+            on(text);
+        }
     }
+
+    private static final long CTX_FRESH_MS = 15 * 60 * 1000L;
+    private static final long CTX_KEEP_MS = 2 * 60 * 60 * 1000L;
 
     private static final int MAX_SERVICES = 3;
     private static final int MAX_FOLLOWS = 3;
@@ -52,6 +61,12 @@ public class UssdBrowseManager {
     private final List<String> tried = new ArrayList<>();
     private int token;
 
+    // What was last really read, so follow-ups ("1", "all networks soche", "back") act on it.
+    private UssdDatabase.ServiceRow ctxSvc;
+    private UssdMenu ctxMenu;
+    private long ctxTime;
+    private String pendingDial;
+
     private UssdBrowseManager(Context c) {
         db = UssdDatabase.get(c);
         session = new UssdSessionManager(c);
@@ -60,8 +75,14 @@ public class UssdBrowseManager {
     /** Returns true when the request is a USSD browse request and has been taken over (reply arrives via d). */
     public boolean tryHandle(String input, Done d) {
         String q = input == null ? "" : input.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9 ]", " ").replaceAll("\\s+", " ").trim();
+        com.silungwe.helperai.ussd.core.UssdServiceCommand add = com.silungwe.helperai.ussd.core.UssdServiceCommand.parse(input);
+        if (add != null) {
+            addService(add, q, d);
+            return true;
+        }
         UssdBrowseLogic.Topic t = UssdBrowseLogic.parseTopic(q);
-        if (t == null) return false;
+        if (t == null) return followUp(input, d);
+        clearContext();
         if (running) {
             d.on("I'm still reading a USSD menu. Give me a moment.");
             return true;
@@ -155,6 +176,7 @@ public class UssdBrowseManager {
                 return;
             }
             if (stopHere || !path.isEmpty()) {
+                remember(svc, menu);
                 finish(UssdBrowseLogic.format(svc.name, String.join(" > ", labels), menu, 8));
                 return;
             }
@@ -200,6 +222,208 @@ public class UssdBrowseManager {
                     + "add it in USSD Intelligence > Add service and ask again.");
         }
         finish(sb.toString());
+    }
+
+    /** "Add USSD service Ikali Data and Voice code *117#": stores only the entry code; menus are read live later. */
+    private void addService(com.silungwe.helperai.ussd.core.UssdServiceCommand cmd, String q, Done d) {
+        String mcc = q.contains("mtn") ? "64502" : q.contains("zamtel") ? "64503" : q.contains("airtel") ? "64501" : null;
+        if (mcc == null) {
+            // Ikali is an Airtel product; otherwise use the network of the SIM that is active.
+            mcc = cmd.name.toLowerCase(Locale.ROOT).contains("ikali") ? "64501" : null;
+        }
+        if (mcc == null) {
+            for (UssdSessionManager.SimInfo s : session.listSims()) {
+                if (s.mccMnc != null && !s.mccMnc.isEmpty()) {
+                    mcc = s.mccMnc;
+                    break;
+                }
+            }
+        }
+        if (mcc == null) mcc = "64501";
+        for (UssdDatabase.ServiceRow r : db.listServices()) {
+            if (mcc.equals(r.mccMnc) && cmd.code.equals(r.entryCode)) {
+                d.on(r.name + " (" + r.entryCode + ") is already on my list. Say \"show me the data packages\" and I'll read it.");
+                return;
+            }
+        }
+        if (db.addService(mcc, cmd.name, cmd.code)) {
+            d.on("Added " + cmd.name + " with code " + cmd.code + (cmd.codeFromBuiltIn
+                    ? " (the code Airtel publishes for it; check it opens the right menu)" : "")
+                    + ". Only the code is saved. I read the menu live from your phone. Say \"show me the data packages\" to try it.");
+        } else {
+            d.on("I couldn't save that service. The network for it isn't set up in USSD Intelligence yet.");
+        }
+    }
+
+    private void remember(UssdDatabase.ServiceRow svc, UssdMenu menu) {
+        ctxSvc = svc;
+        ctxMenu = menu;
+        ctxTime = System.currentTimeMillis();
+        pendingDial = null;
+    }
+
+    private void clearContext() {
+        ctxSvc = null;
+        ctxMenu = null;
+        pendingDial = null;
+    }
+
+    private static final String HOW_TO = "Say a number or an option name, \"back\", or \"stop\".";
+
+    /** Follow-ups to a menu that was really read. Returns false only when the message is not about it. */
+    private boolean followUp(String input, final Done d) {
+        boolean ussdish = com.silungwe.helperai.ussd.core.UssdFollowUp.looksLikeUssdAction(input);
+        if (ctxSvc == null || ctxMenu == null) {
+            if (ussdish) {
+                d.on("I don't have a USSD menu open, so I haven't selected anything. Say \"show me the data packages\" "
+                        + "and I'll read the real menu from your phone, then you can pick an option.");
+                return true;
+            }
+            return false;
+        }
+        long age = System.currentTimeMillis() - ctxTime;
+        com.silungwe.helperai.ussd.core.UssdFollowUp.Result r = com.silungwe.helperai.ussd.core.UssdFollowUp.parse(input);
+        boolean chat = com.silungwe.helperai.momo.ConversationGuards.isChatQuestion(input);
+        if (age > CTX_KEEP_MS) {
+            clearContext();
+            return false;
+        }
+        if (age > CTX_FRESH_MS) {
+            if (chat) return false;
+            if (r.kind == com.silungwe.helperai.ussd.core.UssdFollowUp.Kind.NONE && !ussdish) return false;
+            clearContext();
+            d.on("That USSD menu has closed, so I haven't selected anything. Ask me to show the data packages again.");
+            return true;
+        }
+        if (chat) {
+            clearContext();
+            return false;
+        }
+        if (running) {
+            d.on("I'm still reading a USSD menu. Give me a moment.");
+            return true;
+        }
+        com.silungwe.helperai.ussd.core.UssdFollowUp.Kind k = r.kind;
+        switch (k) {
+            case STOP:
+                clearContext();
+                d.on("Okay, I've left the USSD menu. I didn't select or buy anything.");
+                return true;
+            case REPEAT:
+                d.on(UssdBrowseLogic.format(ctxSvc.name, String.join(" > ", labels), ctxMenu, 12));
+                return true;
+            case DIAL:
+                if (pendingDial == null) {
+                    d.on("There's nothing waiting to dial. Pick an option first.");
+                } else {
+                    d.onDial("Opening the dialer with " + pendingDial + ". Check it, press call, and enter your PIN yourself if asked.", pendingDial);
+                }
+                return true;
+            case BACK:
+                if (path.isEmpty()) {
+                    d.on("You're already at the first menu. " + HOW_TO);
+                    return true;
+                }
+                List<Integer> np = new ArrayList<>(path.subList(0, path.size() - 1));
+                List<String> nl = new ArrayList<>(labels.subList(0, labels.size() - 1));
+                navigate(np, nl, d);
+                return true;
+            case SELECT_NUMBER: {
+                UssdOption o = ctxMenu.optionByNumber(r.number);
+                if (o == null) {
+                    d.on("There is no option " + r.number + " in this menu.\n"
+                            + UssdBrowseLogic.format(ctxSvc.name, String.join(" > ", labels), ctxMenu, 12));
+                    return true;
+                }
+                select(o, d);
+                return true;
+            }
+            case SELECT_LABEL: {
+                UssdOption o = com.silungwe.helperai.ussd.core.UssdFollowUp.matchLabel(ctxMenu, r.label);
+                if (o == null) {
+                    d.on("I couldn't match \"" + r.label + "\" to anything on the menu I read, so I haven't selected anything.\n"
+                            + UssdBrowseLogic.format(ctxSvc.name, String.join(" > ", labels), ctxMenu, 12));
+                    return true;
+                }
+                select(o, d);
+                return true;
+            }
+            default:
+                if (ussdish) {
+                    d.on("I'm in the " + ctxSvc.name + " menu. " + HOW_TO + "\n"
+                            + UssdBrowseLogic.format(ctxSvc.name, String.join(" > ", labels), ctxMenu, 12));
+                    return true;
+                }
+                return false;
+        }
+    }
+
+    private void select(UssdOption o, Done d) {
+        List<Integer> np = new ArrayList<>(path);
+        np.add(o.number);
+        List<String> nl = new ArrayList<>(labels);
+        nl.add(o.label);
+        String code = UssdNavigationPlanner.buildCode(ctxSvc.entryCode, np);
+        if (o.sensitive || UssdBrowseLogic.looksLikeProduct(o.label) || UssdSecurityManager.isBrowseBlocked(o.label)
+                || UssdSecurityManager.isSensitiveLabel(o.label)) {
+            pendingDial = code;
+            String msg = "\"" + o.label + "\" is a purchase or transaction option, so I won't select it for you.";
+            if (code != null) {
+                msg += " I can open the dialer with " + code + " ready. You press call, choose and enter your PIN yourself. "
+                        + "Say \"open the dialer\" if you want that.";
+                d.on(msg);
+            } else {
+                d.on(msg + " Dial it yourself and choose it there.");
+            }
+            return;
+        }
+        navigate(np, nl, d);
+    }
+
+    /** Opens the menu at the given path (read-only) and reports exactly what the phone returned. */
+    private void navigate(final List<Integer> np, final List<String> nl, final Done d) {
+        final UssdDatabase.ServiceRow svc = ctxSvc;
+        final String code = UssdNavigationPlanner.buildCode(svc.entryCode, np);
+        if (code == null) {
+            d.on("I can't build a dial code for that, so I haven't opened it.");
+            return;
+        }
+        running = true;
+        done = d;
+        final int my = ++token;
+        session.send(subId, code, new UssdSessionManager.Callback() {
+            @Override
+            public void onResponse(String text) {
+                if (my != token || !running) return;
+                UssdMenu menu = UssdMenuParser.parse(text);
+                if (menu.kind == UssdMenu.Kind.MENU && menu.isReliablyReadable()) {
+                    path.clear();
+                    path.addAll(np);
+                    labels.clear();
+                    labels.addAll(nl);
+                    db.saveObservation(svc.id, subId, join(), menu);
+                    remember(svc, menu);
+                    finish(UssdBrowseLogic.format(svc.name, String.join(" > ", nl), menu, 12));
+                } else if (menu.kind == UssdMenu.Kind.INFO && !menu.raw.isEmpty()) {
+                    pendingDial = null;
+                    finish(svc.name + " > " + String.join(" > ", nl) + ":\n" + menu.raw
+                            + "\nI only read this. I haven't selected or bought anything.");
+                } else {
+                    pendingDial = code;
+                    finish("I opened " + String.join(" > ", nl) + " but the phone returned a screen I can't safely go through ("
+                            + menu.kind + "), so I stopped. Say \"open the dialer\" to continue yourself; I won't answer prompts or enter a PIN.");
+                }
+            }
+
+            @Override
+            public void onFailure(String reason) {
+                if (my != token || !running) return;
+                db.logFailure(svc.id, join(), code, reason);
+                finish("I couldn't open that: " + com.silungwe.helperai.ussd.core.UssdReplyClassifier.tidy(reason)
+                        + " Nothing was selected. You can try again or say \"open the dialer\".");
+                pendingDial = code;
+            }
+        });
     }
 
     private void finish(String text) {

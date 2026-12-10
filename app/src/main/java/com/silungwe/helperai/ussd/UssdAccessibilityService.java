@@ -21,6 +21,30 @@ public class UssdAccessibilityService extends AccessibilityService {
 
     public static boolean isConnected() { return connected; }
 
+    /** True when the user has this reader switched on in Accessibility settings (even if Android isn't running it right now). */
+    public static boolean isEnabledInSettings(android.content.Context ctx) {
+        try {
+            String list = android.provider.Settings.Secure.getString(ctx.getContentResolver(),
+                    android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (list == null) return false;
+            android.content.ComponentName me = new android.content.ComponentName(ctx, UssdAccessibilityService.class);
+            for (String part : list.split(":")) {
+                android.content.ComponentName c = android.content.ComponentName.unflattenFromString(part.trim());
+                if (me.equals(c)) return true;
+            }
+            return false;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Plain-words state for the screen: ON, switched off by the user/Android, or on but not running. */
+    public static String stateText(android.content.Context ctx) {
+        if (connected) return "ON";
+        return isEnabledInSettings(ctx) ? "Enabled but not running (Android or the battery saver stopped it)"
+                : "OFF (switched off in Accessibility settings)";
+    }
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
@@ -34,7 +58,26 @@ public class UssdAccessibilityService extends AccessibilityService {
     }
 
     @Override
+    public void onDestroy() {
+        connected = false;
+        super.onDestroy();
+    }
+
+    // An exception escaping from an accessibility service makes Android switch it off. Nothing may escape.
+    @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
+        try {
+            handleEvent(event);
+        } catch (Throwable t) {
+            try {
+                com.silungwe.helperai.util.CrashLogger.record(this, "ussd reader", t);
+            } catch (Throwable ignored) {
+                // never throw from here
+            }
+        }
+    }
+
+    private void handleEvent(AccessibilityEvent event) {
         if (event == null) return;
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;

@@ -87,18 +87,45 @@ public class UssdDatabase extends SQLiteOpenHelper {
     }
 
     private void seed(SQLiteDatabase db) {
+        ensureDefaults(db);
+    }
+
+    /** Adds any built-in operator/service that is missing. Safe to run on every open (nothing is duplicated). */
+    private void ensureDefaults(SQLiteDatabase db) {
         for (UssdProvider p : UssdProviders.all()) {
-            ContentValues op = new ContentValues();
-            op.put("mcc_mnc", p.mccMnc());
-            op.put("name", p.displayName());
-            long opId = db.insert("operators", null, op);
+            long opId = -1;
+            Cursor c = db.rawQuery("SELECT id FROM operators WHERE mcc_mnc = ?", new String[]{p.mccMnc()});
+            try {
+                if (c.moveToFirst()) opId = c.getLong(0);
+            } finally {
+                c.close();
+            }
+            if (opId < 0) {
+                ContentValues op = new ContentValues();
+                op.put("mcc_mnc", p.mccMnc());
+                op.put("name", p.displayName());
+                opId = db.insert("operators", null, op);
+            }
+            if (opId < 0) continue;
             for (String[] svc : p.defaultServices()) {
                 ContentValues s = new ContentValues();
                 s.put("operator_id", opId);
                 s.put("name", svc[0]);
                 s.put("entry_code", svc[1]);
                 s.put("created_at", System.currentTimeMillis());
-                db.insert("services", null, s);
+                db.insertWithOnConflict("services", null, s, SQLiteDatabase.CONFLICT_IGNORE);
+            }
+        }
+    }
+
+    @Override
+    public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        if (!db.isReadOnly()) {
+            try {
+                ensureDefaults(db);
+            } catch (RuntimeException ignored) {
+                // Defaults are a convenience; never fail opening the database over them.
             }
         }
     }

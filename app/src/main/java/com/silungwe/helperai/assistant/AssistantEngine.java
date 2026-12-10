@@ -76,6 +76,14 @@ public class AssistantEngine {
                         public void on(String text) {
                             deliver(token, callback, AssistantResponse.reply(text));
                         }
+
+                        @Override
+                        public void onDial(String text, String code) {
+                            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_DIAL,
+                                    android.net.Uri.parse("tel:" + android.net.Uri.encode(code)));
+                            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                            deliver(token, callback, AssistantResponse.launch(text, i));
+                        }
                     });
             if (taken) return;
         } catch (RuntimeException e) {

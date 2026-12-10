@@ -186,7 +186,7 @@ public final class MobileMoneyManager {
         }
 
         TransactionIntent intent = TransactionIntentParser.parse(raw);
-        if (intent == null) return null;
+        if (intent == null) return staleFollowUp(lower);
         return startTransaction(intent);
     }
 
@@ -206,6 +206,25 @@ public final class MobileMoneyManager {
     }
 
     private int misses;
+    private long lastEndedMs;
+
+    private static final java.util.regex.Pattern BARE_FOLLOW_UP = java.util.regex.Pattern.compile(
+            "^(please )?(yes|yeah|yep|yup|ok|okay|sure|no|nope|cancel|retry|try again|again|go ahead|proceed|do it|continue|"
+                    + "start over|redo|confirm)( (please|and|it|that|now|again|try again|start over))*$");
+
+    /**
+     * A bare "yes" / "try again" right after a request ended must never reach the cloud AI: it would pretend
+     * to restart the transaction. Nothing has been restarted, so say so.
+     */
+    private AssistantResponse staleFollowUp(String lower) {
+        if (stage != Stage.NONE || lastEndedMs == 0) return null;
+        if (System.currentTimeMillis() - lastEndedMs > 30L * 60L * 1000L) return null;
+        String q = lower.replaceAll("[^a-z ]", " ").replaceAll("\\s+", " ").trim();
+        if (!BARE_FOLLOW_UP.matcher(q).matches()) return null;
+        return AssistantResponse.reply("No transaction is in progress and I haven't sent anything. If the last one stopped or "
+                + "timed out, check your SMS or balance first, because it may have gone through. I never retry on my own. "
+                + "To start again, say the full request, for example: cash out 20 kwacha from agent 0976144614.");
+    }
     /** Other names the recognizer may have heard for the current message (best first). */
     private List<String> nameAlts = new ArrayList<String>();
 
@@ -994,6 +1013,7 @@ public final class MobileMoneyManager {
 
     /** Ends the current transaction. {@code message} (if any) is pushed to the user. */
     private void end(State terminal, String message, boolean error, boolean cancelDialog) {
+        lastEndedMs = System.currentTimeMillis();
         if (state.isActive()) state.transition(terminal);
         session.end();
         stage = Stage.NONE;

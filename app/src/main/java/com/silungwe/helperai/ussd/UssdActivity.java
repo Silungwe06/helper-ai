@@ -101,7 +101,7 @@ public class UssdActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         UssdLiveMonitor mon = UssdLiveMonitor.get(this);
-        live.setText((UssdAccessibilityService.isConnected() ? "ON. " : "OFF. ") + mon.getLastStatus());
+        live.setText(UssdAccessibilityService.stateText(this) + ". " + mon.getLastStatus());
         mon.setListener(status -> live.setText("ON. " + status));
         caps.setText(session.describeCapabilities());
         renderStored();
@@ -337,6 +337,13 @@ public class UssdActivity extends AppCompatActivity {
                         + "menus you open yourself.\n\nIt is read-only: it never taps or types, and it skips every input field, "
                         + "so PIN boxes are never read. Find \"Helper AI USSD reader\" in the list and turn it on.")
                 .setPositiveButton("Open settings", (d, w) -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                .setNeutralButton("Battery settings", (d, w) -> {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    } catch (RuntimeException e) {
+                        startActivity(new Intent(Settings.ACTION_SETTINGS));
+                    }
+                })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
