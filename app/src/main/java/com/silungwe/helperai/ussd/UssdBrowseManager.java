@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import com.silungwe.helperai.ussd.core.UssdBrowseLogic;
+import com.silungwe.helperai.ussd.core.UssdIntentMatcher;
 import com.silungwe.helperai.ussd.core.UssdMenu;
 import com.silungwe.helperai.ussd.core.UssdMenuParser;
 import com.silungwe.helperai.ussd.core.UssdNavigationPlanner;
@@ -46,8 +47,10 @@ public class UssdBrowseManager {
         return instance;
     }
 
+    private final Context appCtx;
     private final UssdDatabase db;
     private final UssdSessionManager session;
+    private UssdLearningEngine learner;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private boolean running;
@@ -69,6 +72,7 @@ public class UssdBrowseManager {
     private String lastRaw = "";
 
     private UssdBrowseManager(Context c) {
+        appCtx = c;
         db = UssdDatabase.get(c);
         session = new UssdSessionManager(c);
     }
@@ -81,6 +85,8 @@ public class UssdBrowseManager {
             addService(add, q, d);
             return true;
         }
+        if (learnCommand(q, d)) return true;
+        if (smartMatch(input, q, d)) return true;
         UssdBrowseLogic.Topic t = UssdBrowseLogic.parseTopic(q);
         if (t == null) return followUp(input, d);
         clearContext();
@@ -134,6 +140,7 @@ public class UssdBrowseManager {
         token++;
         running = false;
         done = null;
+        if (learner != null && learner.isRunning()) learner.stop();
     }
 
     private void startService() {
@@ -280,6 +287,159 @@ public class UssdBrowseManager {
         } else {
             d.on("I couldn't save that service. The network for it isn't set up in USSD Intelligence yet.");
         }
+    }
+
+    // ------------------------------------------------------------------ smart matching on saved menus
+
+    /** SIM sub id for the network named in the request (or the first SIM). */
+    private int pickSub(String wantMcc) {
+        int sub = UssdSessionManager.DEFAULT_SIM;
+        for (UssdSessionManager.SimInfo s : session.listSims()) {
+            if (wantMcc == null || wantMcc.equals(s.mccMnc)) {
+                sub = s.subId;
+                break;
+            }
+        }
+        return sub;
+    }
+
+    /**
+     * "Buy ikali for K2": compares the request with the menus already learned, goes to the menu that holds the
+     * best match (typing only menu numbers, read-only) and stops there. Purchases are never selected: the user
+     * is told what matched and can open the dialer to confirm and enter the PIN themselves.
+     */
+    private boolean smartMatch(String input, String q, final Done d) {
+        if (running || UssdBrowseLogic.isExcluded(q)
+                || com.silungwe.helperai.momo.ConversationGuards.isChatQuestion(input)) return false;
+        final UssdIntentMatcher.Request req = UssdIntentMatcher.parse(input);
+        if (!req.worthMatching() || !session.hasCallPermission()) return false;
+        String wantMcc = q.contains("airtel") ? "64501" : q.contains("mtn") ? "64502" : q.contains("zamtel") ? "64503" : null;
+        UssdDatabase.ServiceRow chosen = null;
+        List<UssdIntentMatcher.Candidate> best = null;
+        for (int pass = 0; pass < 2 && chosen == null; pass++) {
+            for (UssdDatabase.ServiceRow r : db.listServices()) {
+                if (wantMcc != null && !wantMcc.equals(r.mccMnc)) continue;
+                if (isBundleService(r) != (pass == 0)) continue;
+                List<com.silungwe.helperai.ussd.core.UssdNodeSnapshot> nodes = db.loadNodes(r.id);
+                if (nodes.isEmpty()) continue;
+                List<UssdIntentMatcher.Candidate> ranked = UssdIntentMatcher.rank(req, nodes, 3);
+                if (UssdIntentMatcher.isConfident(req, ranked)) {
+                    chosen = r;
+                    best = ranked;
+                    break;
+                }
+            }
+        }
+        if (chosen == null) return false;
+
+        clearContext();
+        final UssdDatabase.ServiceRow svc = chosen;
+        final UssdIntentMatcher.Candidate cand = best.get(0);
+        subId = pickSub(wantMcc != null ? wantMcc : svc.mccMnc);
+        running = true;
+        done = d;
+        final int my = ++token;
+        session.open(subId, svc.entryCode, new ArrayList<Integer>(cand.parentNumbers), new UssdSessionManager.Callback() {
+            @Override
+            public void onResponse(String text) {
+                if (my != token || !running) return;
+                UssdMenu menu = UssdMenuParser.parse(text);
+                if (!(menu.kind == UssdMenu.Kind.MENU && menu.isReliablyReadable())) {
+                    finish("I know where \"" + cand.option.label + "\" is (" + cand.trail() + "), but the phone gave me a screen "
+                            + "I can't safely go through (" + menu.kind + "), so I stopped. You can dial "
+                            + UssdNavigationPlanner.buildCode(svc.entryCode, cand.fullNumbers()) + " yourself. "
+                            + "I haven't selected or bought anything.");
+                    return;
+                }
+                path.clear();
+                path.addAll(cand.parentNumbers);
+                labels.clear();
+                labels.addAll(cand.parentLabels);
+                db.saveObservation(svc.id, subId, join(), menu);
+                remember(svc, menu);
+                UssdNavigationPlanner.Match m = UssdNavigationPlanner.verifyLive(menu, cand.option.number, cand.option.label);
+                if (m != UssdNavigationPlanner.Match.MATCH) {
+                    finish("I had learned \"" + cand.trail() + "\", but that menu looks different now, so I won't pick from my "
+                            + "old notes. Here is what it shows today:\n"
+                            + UssdBrowseLogic.format(svc.name, String.join(" > ", labels), menu, 12));
+                    return;
+                }
+                final Done dd = done;
+                running = false;
+                done = null;
+                final String intro = "For \"" + req.text + "\" the best match I learned is \"" + cand.option.label + "\" ("
+                        + cand.trail() + "). I opened that menu and checked it is still there.";
+                Done wrapped = new Done() {
+                    @Override
+                    public void on(String t) {
+                        if (dd != null) dd.on(intro + "\n" + t);
+                    }
+
+                    @Override
+                    public void onDial(String t, String code) {
+                        if (dd != null) dd.onDial(intro + "\n" + t, code);
+                    }
+                };
+                select(menu.optionByNumber(cand.option.number), wrapped);
+            }
+
+            @Override
+            public void onFailure(String reason) {
+                if (my != token || !running) return;
+                db.logFailure(svc.id, cand.trail(), "", reason);
+                finish("I know where \"" + cand.option.label + "\" is (" + cand.trail() + ") but couldn't open it: "
+                        + com.silungwe.helperai.ussd.core.UssdReplyClassifier.tidy(reason) + " You can dial "
+                        + UssdNavigationPlanner.buildCode(svc.entryCode, cand.fullNumbers())
+                        + " yourself. I haven't selected or bought anything.");
+            }
+        });
+        return true;
+    }
+
+    private static final java.util.regex.Pattern LEARN = java.util.regex.Pattern.compile(
+            "^(please )?(can you |could you |i want you to |go and )?(learn|discover|explore|crawl|scan|study|map)\\b.*"
+                    + "\\b(ikali|bundles?|packages?|packs?|menus?|ussd|airtel|options)\\b");
+
+    /** "Learn the ikali menus": reads every safe menu, saves it, and tells you when it is done. */
+    private boolean learnCommand(String q, final Done d) {
+        if (!LEARN.matcher(q).find()) return false;
+        if (running || (learner != null && learner.isRunning())) {
+            d.on("I'm already busy with a USSD menu. Give me a moment, then ask again.");
+            return true;
+        }
+        if (!session.hasCallPermission()) {
+            d.on("I need call permission to read USSD menus. Open Settings, then USSD Intelligence, and allow it.");
+            return true;
+        }
+        String wantMcc = q.contains("mtn") ? "64502" : q.contains("zamtel") ? "64503" : "64501";
+        UssdDatabase.ServiceRow svc = null;
+        for (UssdDatabase.ServiceRow r : db.listServices()) {
+            if (!wantMcc.equals(r.mccMnc)) continue;
+            if (isBundleService(r)) { svc = r; break; }
+            if (svc == null) svc = r;
+        }
+        if (svc == null) {
+            d.on("I don't have a USSD service for that network yet. Open USSD Intelligence and tap Add service.");
+            return true;
+        }
+        subId = pickSub(wantMcc);
+        running = true;
+        done = null;
+        learner = new UssdLearningEngine(appCtx, db, session);
+        d.on("Learning the " + svc.name + " menus now. I open each menu myself, read it and save it, one option after another. "
+                + "I never buy, send or type a PIN, and I skip anything that looks like a purchase. This takes a few minutes; "
+                + "keep the reader switched on and don't dial anything meanwhile. I'll tell you when it's done.");
+        learner.start(svc, subId, new UssdLearningEngine.Listener() {
+            @Override
+            public void onProgress(String line, String badge) { }
+
+            @Override
+            public void onFinished(String summary, boolean ok) {
+                running = false;
+                d.on(summary + (ok ? " Now try: \"buy ikali for K2\"." : ""));
+            }
+        });
+        return true;
     }
 
     private static boolean isBundleService(UssdDatabase.ServiceRow r) {

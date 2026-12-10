@@ -203,3 +203,18 @@ Cause: every level was requested as a one-shot shortcut code (`*117*1#`); Airtel
 - Reader description string now says it may type plain menu numbers; it still never types amounts/numbers/PINs and never reads input fields.
 - To learn Ikali: USSD Intelligence > Service > "Ikali Data and Voice *117#" > Discover. (The screen shows stored menus only for the SELECTED service; the screenshot had Airtel Money selected.) Reader must be ON.
 UNTESTED on a phone. Unknown: whether HiOS lets ACTION_SET_TEXT/click work on the USSD dialog from this service (Airtel Money automation already does it from the other service, so likely yes). Core tests pass locally.
+
+
+## v0.9.0 – smart matching on the learned USSD menus
+Request: "buy ikali for K2" should read the saved menus, compare names/prices, pick the right option and stop at the stage where the user must decide.
+- New pure `ussd/core/UssdIntentMatcher` (7 tests in `UssdIntentMatcherTest`): extracts price (K2 / 2 kwacha / ZMW 2), size (500MB), period (daily/weekly/monthly) and keywords
+  (synonym groups: ikali, soche, minutes/voice/calls, data/internet) and scores EVERY stored option label (plus the labels of the route to it). K2 never matches K20.
+  Send/pay/loan/PIN style options are never offered. `isConfident` needs a price/size/period hit and a clear margin; otherwise the old live browse runs.
+- `UssdBrowseManager.smartMatch` (runs before `parseTopic`): picks the best stored option, opens its parent menu LIVE by typing menu numbers (same `session.open` as before), re-checks the
+  option is still there (`verifyLive`) and, if so, reports the match. Purchase/price options are NOT selected: the app says what matched and offers "open the dialer" with the prepared code
+  (user presses call, confirms, enters the PIN). Folder options are opened and read. If the live menu changed, the old notes are not used and the live menu is shown.
+- Voice "learn the ikali menus" / "discover the bundle menus" (`learnCommand`): runs `UssdLearningEngine` on the bundle service (*117#) without opening the screen. The final summary can be lost if you
+  send another message before it finishes (engine drops replies of older requests).
+- Crawler is now depth 4 / 60 requests and treats product/price-looking options as leaves: saved by label (they are already in the parent menu), never opened (some networks buy on selection).
+- NOT fixed (cannot reproduce here): Discover on "Airtel Money *115#" ends with "Airtel Message Invalid Option Selected" for app-initiated requests. Use the Ikali *117# service for learning.
+UNTESTED on a phone. Pure tests only. Next: let the user choose among several matches ("1/2/3"), save learned labels of products from the live menu when read by the reader, show learned tree in the UI.

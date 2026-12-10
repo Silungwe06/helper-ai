@@ -58,6 +58,11 @@ public final class UssdBrowseLogic {
                 "data", "pack", "bundle", "internet", "package", "plan");
     }
 
+    /** Balance, send, pay, loan, PIN and timer style requests are never USSD browsing/matching requests. */
+    public static boolean isExcluded(String q) {
+        return q == null || NOT_BROWSE.matcher(q).find() || NOT_ABOUT_BUNDLES.matcher(q).find();
+    }
+
     public static boolean looksLikeProduct(String label) {
         return label != null && PRODUCT.matcher(label).find();
     }

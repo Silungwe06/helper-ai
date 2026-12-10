@@ -32,8 +32,8 @@ public class UssdLearningEngine {
         void onFinished(String summary, boolean ok);
     }
 
-    private static final int MAX_DEPTH = 3;
-    private static final int MAX_REQUESTS = 25;
+    private static final int MAX_DEPTH = 4;
+    private static final int MAX_REQUESTS = 60;
     private static final long GAP_MS = 3500;
 
     private final UssdDatabase db;
@@ -193,7 +193,10 @@ public class UssdLearningEngine {
                     List<Integer> child = new ArrayList<>(steps);
                     child.add(o.number);
                     String childPath = join(child);
-                    if (!UssdSecurityManager.canExplore(o)) {
+                    // Product/price options are saved by label (the parent menu already holds them) but NEVER opened:
+                    // on some networks choosing one buys it.
+                    if (!UssdSecurityManager.canExplore(o)
+                            || com.silungwe.helperai.ussd.core.UssdBrowseLogic.looksLikeProduct(o.label)) {
                         db.saveManualNode(serviceId, subId, childPath, o.label);
                         manual++;
                         progress("Manual only: " + o.number + ". " + o.label, "UNVERIFIED");
