@@ -21,6 +21,14 @@ public class AssistantSettings {
                     + "The user's words come from speech recognition and may contain small mistakes: silently "
                     + "correct obvious ones (names, numbers, product names) using context, and ask only when really unsure.";
 
+    /** Always appended: the chat model must never pretend to do things only the app's own features can do. */
+    public static final String CAPABILITY_RULES =
+            "IMPORTANT: you are only a text chat model. You cannot run USSD codes, dial, send money, buy airtime or "
+                    + "bundles, check balances, open menus or do anything on the phone. The app's own built-in features do "
+                    + "that before you are asked. Never say or imply that you did, will do or cancelled such an action, and "
+                    + "never invent USSD menus, codes, prices or balances. If asked to do one, say plainly that you can't "
+                    + "from chat and suggest phrases like \"show me the data packages\" or \"buy ikali for K2\".";
+
     private static final String PREFS = "helper_ai_settings";
     // "custom" provider keeps the legacy key names so older installs keep working.
     private static final String KEY_API_KEY = "api_key";
@@ -106,7 +114,7 @@ public class AssistantSettings {
 
     public String getSystemPrompt() {
         String p = prefs.getString(KEY_SYSTEM_PROMPT, "");
-        return p.trim().isEmpty() ? DEFAULT_SYSTEM_PROMPT : p.trim();
+        return (p.trim().isEmpty() ? DEFAULT_SYSTEM_PROMPT : p.trim()) + " " + CAPABILITY_RULES;
     }
 
     /** The text the user typed, or "" when the default prompt is in use. */

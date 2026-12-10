@@ -50,6 +50,8 @@ public class UssdActivity extends AppCompatActivity {
     private UssdDatabase.ServiceRow service;
     private UssdSessionManager.SimInfo sim;
     private String pendingDialCode;
+    private final List<UssdDatabase.ServiceRow> learnQueue = new ArrayList<>();
+    private boolean learnAnyOk;
 
     private TextView badge, caps, network, simView, serviceView, log, tree, last, live, history, planText;
     private View stop, discover, planPanel;
@@ -84,7 +86,10 @@ public class UssdActivity extends AppCompatActivity {
         serviceView.setOnClickListener(v -> pickService());
         findViewById(R.id.ussdAddService).setOnClickListener(v -> addService());
         discover.setOnClickListener(v -> confirmDiscover());
-        stop.setOnClickListener(v -> learning.stop());
+        stop.setOnClickListener(v -> {
+            learnQueue.clear();
+            learning.stop();
+        });
         findViewById(R.id.ussdLiveEnable).setOnClickListener(v -> enableLive());
         findViewById(R.id.ussdClear).setOnClickListener(v -> confirmClear());
         findViewById(R.id.ussdDial).setOnClickListener(v -> openDialer());
@@ -279,7 +284,8 @@ public class UssdActivity extends AppCompatActivity {
         }
         new AlertDialog.Builder(this, R.style.HelperDialog)
                 .setTitle("Discover " + service.name + "?")
-                .setMessage("I will dial " + service.entryCode + " and a few menu shortcuts from your SIM, one at a time, "
+                .setMessage("I will read every service listed for " + providers.get(providerIndex).displayName()
+                        + " (starting with " + service.entryCode + "), one at a time, using a few menu shortcuts from your SIM, "
                         + "and only read the replies.\n\nI never send money, buy anything, confirm anything or ask for a PIN. "
                         + "Sensitive options (send, withdraw, airtime, payments, loans...) are skipped and left for you.\n\n"
                         + "Your operator's normal USSD rules and charges apply.")
@@ -290,10 +296,30 @@ public class UssdActivity extends AppCompatActivity {
 
     private void startLearning() {
         logText.setLength(0);
-        setBadge("LEARNING");
+        learnQueue.clear();
+        learnAnyOk = false;
+        String mcc = providers.get(providerIndex).mccMnc();
+        learnQueue.add(service);
+        for (UssdDatabase.ServiceRow s : allServices) {
+            if (s.mccMnc.equals(mcc) && s.id != service.id) learnQueue.add(s);
+        }
         discover.setVisibility(View.GONE);
         stop.setVisibility(View.VISIBLE);
-        learning.start(service, subId(), new UssdLearningEngine.Listener() {
+        learnNext();
+    }
+
+    private void learnNext() {
+        if (learnQueue.isEmpty()) {
+            setBadge(learnAnyOk ? "MENU DISCOVERED" : "SESSION FAILED");
+            discover.setVisibility(View.VISIBLE);
+            stop.setVisibility(View.GONE);
+            render();
+            return;
+        }
+        final UssdDatabase.ServiceRow svc = learnQueue.remove(0);
+        setBadge("LEARNING");
+        logText.append("\n== ").append(svc.name).append(' ').append(svc.entryCode).append(" ==\n");
+        learning.start(svc, subId(), new UssdLearningEngine.Listener() {
             @Override
             public void onProgress(String line, String b) {
                 logText.append(line).append('\n');
@@ -306,10 +332,14 @@ public class UssdActivity extends AppCompatActivity {
             public void onFinished(String summary, boolean ok) {
                 logText.append(summary).append('\n');
                 log.setText(logText.toString());
-                setBadge(ok ? "MENU DISCOVERED" : "SESSION FAILED");
-                discover.setVisibility(View.VISIBLE);
-                stop.setVisibility(View.GONE);
+                if (ok) learnAnyOk = true;
                 render();
+                log.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        learnNext();
+                    }
+                }, 4000);
             }
         });
     }

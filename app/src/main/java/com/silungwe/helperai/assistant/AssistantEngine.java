@@ -96,6 +96,12 @@ public class AssistantEngine {
             return;
         }
 
+        String control = AssistantGuards.bareControlReply(input);
+        if (control != null) {
+            deliver(token, callback, AssistantResponse.reply(control));
+            return;
+        }
+
         if (!aiService.isConfigured()) {
             deliver(token, callback, AssistantResponse.reply(NOT_CONFIGURED_TEXT));
             return;
