@@ -218,3 +218,9 @@ Request: "buy ikali for K2" should read the saved menus, compare names/prices, p
 - Crawler is now depth 4 / 60 requests and treats product/price-looking options as leaves: saved by label (they are already in the parent menu), never opened (some networks buy on selection).
 - NOT fixed (cannot reproduce here): Discover on "Airtel Money *115#" ends with "Airtel Message Invalid Option Selected" for app-initiated requests. Use the Ikali *117# service for learning.
 UNTESTED on a phone. Pure tests only. Next: let the user choose among several matches ("1/2/3"), save learned labels of products from the live menu when read by the reader, show learned tree in the UI.
+
+## v0.9.1 – grounding + learn-all  [commit 617576f, run 48534017541 green]
+- Chat AI can no longer pretend: `AssistantSettings.CAPABILITY_RULES` is appended to every system prompt (no USSD/dial/send/balance/menus; never invent codes/prices).
+- `AssistantGuards.bareControlReply`: bare "cancel/stop/never mind" and lone option numbers that no flow took are answered locally, never sent to Gemini (2 tests).
+- USSD Intelligence "Discover" now reads EVERY service of the selected network in turn (so a failing *115# no longer blocks learning *117# Ikali etc.). 56 pure tests pass.
+- Still true: Discover on Airtel Money *115# ends "Invalid Option Selected" for app-initiated requests (cause unknown). Nothing about local LLM done yet (Milestone 3 still open).
