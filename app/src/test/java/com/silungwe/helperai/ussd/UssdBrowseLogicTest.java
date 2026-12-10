@@ -21,11 +21,19 @@ public class UssdBrowseLogicTest {
         assertNotNull(UssdBrowseLogic.parseTopic("show me the data packages"));
         assertNotNull(UssdBrowseLogic.parseTopic("what are the airtel data bundles"));
         assertNotNull(UssdBrowseLogic.parseTopic("list internet plans"));
-        assertEquals("offers", UssdBrowseLogic.parseTopic("show me offers").name);
+        assertEquals("Ikali offers", UssdBrowseLogic.parseTopic("show me offers").name);
+        assertEquals("Ikali offers", UssdBrowseLogic.parseTopic("show me ikali offers").name);
+        assertEquals("minutes and voice", UssdBrowseLogic.parseTopic("what minutes bundles are there").name);
+        assertEquals("Soche", UssdBrowseLogic.parseTopic("i want soche").name);
+        assertTrue(UssdBrowseLogic.parseTopic("i want to buy a data bundle").buy);
     }
 
     @Test public void ignoresBuyBalanceAndUnrelated() {
-        assertNull(UssdBrowseLogic.parseTopic("buy a data bundle"));
+        assertNull(UssdBrowseLogic.parseTopic("what is a bundle"));
+        assertNull(UssdBrowseLogic.parseTopic("buy airtime"));
+        assertNull(UssdBrowseLogic.parseTopic("call mom"));
+        assertNull(UssdBrowseLogic.parseTopic("set a timer for 5 minutes"));
+        assertNull(UssdBrowseLogic.parseTopic("turn on voice"));
         assertNull(UssdBrowseLogic.parseTopic("check my data balance"));
         assertNull(UssdBrowseLogic.parseTopic("show me the time"));
         assertNull(UssdBrowseLogic.parseTopic("send 50 kwacha to 0971234567"));

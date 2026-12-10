@@ -11,33 +11,51 @@ public final class UssdBrowseLogic {
     public static final class Topic {
         public final String name;
         public final String[] keywords;
+        /** The user said buy/get/want: the app still only reads the menu; the user chooses and pays themselves. */
+        public final boolean buy;
 
-        Topic(String name, String... keywords) {
+        Topic(String name, boolean buy, String... keywords) {
             this.name = name;
+            this.buy = buy;
             this.keywords = keywords;
         }
     }
 
-    private static final Pattern VERB = Pattern.compile("\\b(show|list|display|see|what|which|tell|check|view|read|get)\\b");
-    private static final Pattern PACKAGE_NOUN = Pattern.compile("\\b(packages?|bundles?|plans?)\\b");
-    private static final Pattern OFFER_NOUN = Pattern.compile("\\b(offers?|promos?|promotions?)\\b");
+    /** Anything about bundles, packages, minutes, voice, offers, Ikali or Soche lives behind the bundle menu (*117# on Airtel). */
+    private static final Pattern STRONG = Pattern.compile(
+            "\\b(bundles?|packages?|packs?|ikali|soche|offers?|promos?|promotions?|internet|data plans?)\\b");
+    private static final Pattern WEAK = Pattern.compile("\\b(minutes?|mins|voice|data)\\b");
+    private static final Pattern COMPANION = Pattern.compile(
+            "\\b(airtel|mtn|zamtel|available|show|list|buy|get|want|need|offers?|onnet|allnet|calls?|talk)\\b");
+    private static final Pattern NOT_ABOUT_BUNDLES = Pattern.compile("\\b(timer|alarm|remind|reminder|countdown|volume|settings?)\\b");
     private static final Pattern NOT_BROWSE = Pattern.compile(
-            "\\b(buy|purchase|subscribe|activate|balance|usage|used|left|remaining|send|transfer|withdraw|pay)\\b");
+            "\\b(balance|usage|used|left|remaining|send|transfer|withdraw|pay|loan|borrow|airtime|top ?up|recharge|pin)\\b");
+    private static final Pattern BUY = Pattern.compile("\\b(buy|purchase|subscribe|activate|get|want|need|take)\\b");
+    private static final Pattern EXPLAIN = Pattern.compile("^(what is|what are|what s|explain|how does|how do|why|who)\\b");
+    private static final Pattern CONCRETE = Pattern.compile("\\b(available|airtel|mtn|zamtel|my|show|list|ikali|soche|offers?)\\b");
+
     private static final Pattern PRODUCT = Pattern.compile(
             "(\\d+\\s*(mb|gb|kb|k|kwacha|zmw|days?|hrs?|hours?|mins?|minutes?|weeks?|months?))|(^\\s*k\\s?\\d)|(zmw\\s?\\d)",
             Pattern.CASE_INSENSITIVE);
 
     private UssdBrowseLogic() { }
 
-    /** q must be lower-case, punctuation-free. Null when it is not a read-only "show me ..." request. */
+    /** q must be lower-case, punctuation-free. Null when it is not about bundles/packages/minutes/offers or is a balance/transfer request. */
     public static Topic parseTopic(String q) {
-        if (q == null || !VERB.matcher(q).find() || NOT_BROWSE.matcher(q).find()) return null;
-        if (PACKAGE_NOUN.matcher(q).find()) {
-            return new Topic(q.contains("data") || q.contains("internet") ? "data packages" : "packages",
-                    "data", "bundle", "bundles", "internet", "package", "packages", "plan", "plans");
+        if (q == null || NOT_BROWSE.matcher(q).find() || NOT_ABOUT_BUNDLES.matcher(q).find()) return null;
+        boolean strong = STRONG.matcher(q).find();
+        if (!strong && !(WEAK.matcher(q).find() && COMPANION.matcher(q).find())) return null;
+        if (EXPLAIN.matcher(q).find() && !CONCRETE.matcher(q).find()) return null;
+        boolean buy = BUY.matcher(q).find();
+        if (q.contains("soche")) return new Topic("Soche", buy, "soche");
+        if (q.contains("ikali") || q.contains("offer") || q.contains("promo") || q.contains("deal")) {
+            return new Topic("Ikali offers", buy, "ikali", "offer", "promo", "voice", "data");
         }
-        if (OFFER_NOUN.matcher(q).find()) return new Topic("offers", "offer", "offers", "promo", "promotion", "promotions");
-        return null;
+        if (q.contains("minute") || q.contains("mins") || q.contains("voice") || q.contains("call")) {
+            return new Topic("minutes and voice", buy, "ikali", "voice", "minute", "call");
+        }
+        return new Topic(q.contains("data") || q.contains("internet") ? "data packages" : "packages", buy,
+                "data", "pack", "bundle", "internet", "package", "plan");
     }
 
     public static boolean looksLikeProduct(String label) {

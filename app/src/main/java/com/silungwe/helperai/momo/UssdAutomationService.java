@@ -48,6 +48,35 @@ public class UssdAutomationService extends AccessibilityService {
         }
     };
 
+    // After typing something we wait for the next screen. If Android never sends an event for it (it happens on some
+    // phones), re-read the window a few times instead of sitting on a screen that nobody handles. A screen that was
+    // already handled is ignored while awaitingChange is true, so this can never type twice.
+    private int watchdogTicks;
+    private final Runnable watchdog = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                MobileMoneyManager mm = MobileMoneyManager.get(UssdAutomationService.this);
+                if (!awaitingChange || !mm.isUssdSessionActive() || mm.isUssdHalted()) return;
+                if (++watchdogTicks > 12) return;
+                readAndAct();
+                handler.postDelayed(this, 1200);
+            } catch (Throwable t) {
+                try {
+                    com.silungwe.helperai.util.CrashLogger.record(UssdAutomationService.this, "ussd watchdog", t);
+                } catch (Throwable ignored) {
+                    // never throw from here
+                }
+            }
+        }
+    };
+
+    private void armWatchdog() {
+        watchdogTicks = 0;
+        handler.removeCallbacks(watchdog);
+        handler.postDelayed(watchdog, 1500);
+    }
+
     // ------------------------------------------------------------------ static helpers
 
     public static boolean isEnabled(Context context) {
@@ -212,6 +241,7 @@ public class UssdAutomationService extends AccessibilityService {
                 }
                 awaitingChange = true;
                 send.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                armWatchdog();
                 break;
             case FAIL:
                 clickCancel(c.buttons, true);

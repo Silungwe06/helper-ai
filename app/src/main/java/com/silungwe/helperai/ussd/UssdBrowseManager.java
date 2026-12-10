@@ -105,6 +105,15 @@ public class UssdBrowseManager {
             if (wantMcc == null || wantMcc.equals(r.mccMnc)) found.add(r);
             if (found.size() >= MAX_SERVICES) break;
         }
+        // Bundles, packages, minutes, voice, offers, Ikali and Soche all live behind the bundle menu (*117#): use it only.
+        List<UssdDatabase.ServiceRow> bundle = new ArrayList<>();
+        for (UssdDatabase.ServiceRow r : found) if (isBundleService(r)) bundle.add(r);
+        if (bundle.isEmpty()) {
+            for (UssdDatabase.ServiceRow r : db.listServices()) {
+                if (isBundleService(r) && (wantMcc == null || wantMcc.equals(r.mccMnc))) bundle.add(r);
+            }
+        }
+        if (!bundle.isEmpty()) found = bundle;
         if (found.isEmpty()) {
             d.on("I don't have a USSD service set up for that network yet. Open USSD Intelligence and tap Add service.");
             return true;
@@ -175,9 +184,17 @@ public class UssdBrowseManager {
                 }, GAP_MS);
                 return;
             }
-            if (stopHere || !path.isEmpty()) {
+            boolean showRoot = path.isEmpty() && isBundleService(svc);
+            if (stopHere || !path.isEmpty() || showRoot) {
                 remember(svc, menu);
-                finish(UssdBrowseLogic.format(svc.name, String.join(" > ", labels), menu, 8));
+                String out = UssdBrowseLogic.format(svc.name, String.join(" > ", labels), menu, 12);
+                if (showRoot) {
+                    out += "\nI wasn't sure which of these matches \"" + topic.name + "\". Tell me a number or a name and I'll open it.";
+                }
+                if (topic.buy) {
+                    out += "\nI can't buy for you. Pick what you want and I'll open the dialer so you confirm it and enter your PIN yourself.";
+                }
+                finish(out);
                 return;
             }
             nextService(svc.name + " has no entry about " + topic.name);
@@ -253,6 +270,10 @@ public class UssdBrowseManager {
         } else {
             d.on("I couldn't save that service. The network for it isn't set up in USSD Intelligence yet.");
         }
+    }
+
+    private static boolean isBundleService(UssdDatabase.ServiceRow r) {
+        return "*117#".equals(r.entryCode) || r.name.toLowerCase(Locale.ROOT).contains("ikali");
     }
 
     private void remember(UssdDatabase.ServiceRow svc, UssdMenu menu) {
