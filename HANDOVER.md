@@ -224,3 +224,12 @@ UNTESTED on a phone. Pure tests only. Next: let the user choose among several ma
 - `AssistantGuards.bareControlReply`: bare "cancel/stop/never mind" and lone option numbers that no flow took are answered locally, never sent to Gemini (2 tests).
 - USSD Intelligence "Discover" now reads EVERY service of the selected network in turn (so a failing *115# no longer blocks learning *117# Ikali etc.). 56 pure tests pass.
 - Still true: Discover on Airtel Money *115# ends "Invalid Option Selected" for app-initiated requests (cause unknown). Nothing about local LLM done yet (Milestone 3 still open).
+
+## v0.9.2 – passive learning  [commit d6fd745, run 48722407796 green, 64 pure tests pass]
+- Every USSD screen seen while the user dials BY HAND (reader service) or while the momo flow drives the dialog (hook in `UssdAutomationService`) is stored under its menu path.
+  `core/UssdSessionTracker` places screens: exact match to a stored node (>=0.8 similarity) -> KNOWN; else child of the previous menu via the typed 1-2 digit choice
+  (`TYPE_VIEW_TEXT_CHANGED`, accepted only if it is a real option of the menu on screen) or by title echo; else NEW_ROOT -> auto service "Seen on phone: <title>" with placeholder code `?n`.
+- Privacy: menus stored in full; input prompts as text; PIN/confirmation/result screens only as their type (`UssdSessionTracker.sanitize`); no raw text for those; transient "running/please wait" screens ignored; digits after a non-menu screen are never treated as choices.
+- UI: tap a "Seen on phone" service to set its real dial code (`setServiceCode`). Discover skips services without a valid code.
+- Discover now also OPENS Send/Withdraw/Airtime/Payments menus to read options (stops at first input/PIN/confirmation; types only menu numbers; never opens Confirm/Reverse/Loan/Subscribe/PIN-change). Depth 4, 60 requests.
+- UNTESTED on a phone. Check: dial *115# by hand and walk to Withdraw; open USSD Intelligence > Stored menus and the "Seen on phone" service; reader must be ON.
