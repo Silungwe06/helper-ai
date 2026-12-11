@@ -79,6 +79,16 @@ public class UssdAccessibilityService extends AccessibilityService {
 
     private void handleEvent(AccessibilityEvent event) {
         if (event == null) return;
+        if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+            // Only a 1-2 digit menu choice is ever noted (and only if it is a real option of the menu on screen).
+            if (!event.isPassword() && event.getText() != null && !event.getText().isEmpty()) {
+                String typed = String.valueOf(event.getText().get(0)).trim();
+                if (typed.matches("\\d{1,2}")) {
+                    UssdLiveMonitor.get(this).onChoice(Integer.parseInt(typed), String.valueOf(event.getPackageName()));
+                }
+            }
+            return;
+        }
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return;
         StringBuilder sb = new StringBuilder();
@@ -97,7 +107,7 @@ public class UssdAccessibilityService extends AccessibilityService {
             }, 400);
             return;
         }
-        UssdLiveMonitor.get(this).onScreenText(text);
+        UssdLiveMonitor.get(this).onScreenText(text, String.valueOf(event.getPackageName()));
     }
 
     /**

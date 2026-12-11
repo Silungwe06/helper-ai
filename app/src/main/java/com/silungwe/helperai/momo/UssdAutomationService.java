@@ -195,6 +195,8 @@ public class UssdAutomationService extends AccessibilityService {
         for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), c, depth + 1);
     }
 
+    private String lastUssdPkg = "";
+
     private void readAndAct() {
         MobileMoneyManager mm = MobileMoneyManager.get(this);
         if (!mm.isUssdSessionActive() || mm.isUssdHalted()) return;
@@ -216,6 +218,12 @@ public class UssdAutomationService extends AccessibilityService {
         if (awaitingChange && message.equals(lastHandledText)) return; // same screen, still loading
         lastHandledText = message;
         awaitingChange = false;
+        lastUssdPkg = pkg.toString();
+        try {
+            com.silungwe.helperai.ussd.UssdLiveMonitor.get(this).onScreenText(message, lastUssdPkg);
+        } catch (Throwable ignored) {
+            // learning must never disturb a money flow
+        }
 
         UssdScreen screen = UssdScreenParser.parse(message, c.input != null, c.password);
         UssdAction action = mm.onUssdScreen(screen);
@@ -230,6 +238,13 @@ public class UssdAutomationService extends AccessibilityService {
                 if (c.input == null) {
                     mmFail("I couldn't find the input box on the USSD screen.");
                     return;
+                }
+                try {
+                    if (a.value != null && a.value.matches("\\d{1,2}")) {
+                        com.silungwe.helperai.ussd.UssdLiveMonitor.get(this).onChoice(Integer.parseInt(a.value), lastUssdPkg);
+                    }
+                } catch (Throwable ignored) {
+                    // learning must never disturb a money flow
                 }
                 Bundle args = new Bundle();
                 args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, a.value);

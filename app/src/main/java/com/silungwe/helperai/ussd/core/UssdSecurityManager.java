@@ -45,9 +45,21 @@ public final class UssdSecurityManager {
         return text != null && PIN_WORDS.matcher(text.toLowerCase(java.util.Locale.ROOT)).find();
     }
 
-    /** Learning may only explore an option that is a real, non-sensitive sub-menu entry. */
+    /** Options that change state or commit something. They are recorded but never opened by learning. */
+    private static final Pattern COMMIT_LABEL = Pattern.compile(
+            "\\b(confirm|accept|reverse|reversal|unsubscribe|deactivate|delete|reset|register|activate|subscribe|"
+                    + "loan|loans|borrow|invest|insurance|pin|password|change|cancel service)\\b");
+
+    public static boolean isCommitLabel(String label) {
+        return label != null && COMMIT_LABEL.matcher(label.toLowerCase(java.util.Locale.ROOT)).find();
+    }
+
+    /**
+     * Learning opens menus (including Send / Withdraw / Airtime) only to READ their options; it stops at the first
+     * prompt, PIN or confirmation and types nothing but menu numbers. Commit-style options are never opened.
+     */
     public static boolean canExplore(UssdOption o) {
-        return o != null && !o.sensitive && !o.navigation;
+        return o != null && !o.navigation && !isCommitLabel(o.label);
     }
 
     /** After these screens automation must stop and hand over to the user. */

@@ -75,11 +75,13 @@ public class UssdCoreTest {
     }
 
     // ---- security
-    @Test public void sensitiveOptionsAreNeverExplorable() {
+    @Test public void commitOptionsAreNeverExplorableButMoneyMenusAreReadable() {
         UssdMenu m = UssdMenuParser.parse(MAIN);
         for (UssdOption o : m.options) {
-            boolean expectExplore = o.label.equals("My Account");
-            assertEquals(o.label, expectExplore, UssdSecurityManager.canExplore(o));
+            assertEquals(o.label, !o.navigation, UssdSecurityManager.canExplore(o));
+        }
+        for (String label : new String[]{"Confirm", "Reverse Transaction", "Change PIN", "Borrow Loan", "Unsubscribe"}) {
+            assertFalse(label, UssdSecurityManager.canExplore(new UssdOption(1, label, false, false)));
         }
     }
 

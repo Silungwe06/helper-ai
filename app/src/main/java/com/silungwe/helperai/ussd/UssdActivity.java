@@ -131,7 +131,7 @@ public class UssdActivity extends AppCompatActivity {
             }
         }
         network.setText(p.displayName());
-        serviceView.setText(service == null ? "No service yet: tap Add service" : service.name + "  " + service.entryCode);
+        serviceView.setText(service == null ? "No service yet: tap Add service" : service.name + "  " + codeText(service.entryCode));
     }
 
     private void refreshSims() {
@@ -200,7 +200,7 @@ public class UssdActivity extends AppCompatActivity {
         for (UssdDatabase.ServiceRow s : allServices) {
             if (s.mccMnc.equals(mcc)) {
                 options.add(s);
-                names.add(s.name + "  " + s.entryCode);
+                names.add(s.name + "  " + codeText(s.entryCode));
             }
         }
         if (options.isEmpty()) {
@@ -211,7 +211,39 @@ public class UssdActivity extends AppCompatActivity {
             service = options.get(i);
             serviceView.setText(names.get(i));
             render();
+            if (service.entryCode.startsWith("?")) promptSetCode();
         });
+    }
+
+    private static String codeText(String code) {
+        return code.startsWith("?") ? "(dial code not set)" : code;
+    }
+
+    /** Menus you open by hand are stored without the dialled code; this lets you add it so I can dial them myself. */
+    private void promptSetCode() {
+        final EditText code = new EditText(this);
+        code.setHint("Dial code, e.g. *115#");
+        code.setInputType(InputType.TYPE_CLASS_PHONE);
+        code.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+        LinearLayout box = new LinearLayout(this);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, pad / 2, pad, 0);
+        box.addView(code, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this, R.style.HelperDialog)
+                .setTitle("Dial code for " + service.name)
+                .setMessage("I stored these menus while you dialled them yourself. Add the code you dial to let me open them too.")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String c = code.getText().toString().trim();
+                    if (!UssdNavigationPlanner.isValidUssdCode(c) || !db.setServiceCode(service.id, c)) {
+                        Toast.makeText(this, "Use a plain code like *115# that isn't already listed.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    reloadServices();
+                    render();
+                })
+                .setNegativeButton("Later", null)
+                .show();
     }
 
     private void addService() {
@@ -285,9 +317,10 @@ public class UssdActivity extends AppCompatActivity {
         new AlertDialog.Builder(this, R.style.HelperDialog)
                 .setTitle("Discover " + service.name + "?")
                 .setMessage("I will read every service listed for " + providers.get(providerIndex).displayName()
-                        + " (starting with " + service.entryCode + "), one at a time, using a few menu shortcuts from your SIM, "
-                        + "and only read the replies.\n\nI never send money, buy anything, confirm anything or ask for a PIN. "
-                        + "Sensitive options (send, withdraw, airtime, payments, loans...) are skipped and left for you.\n\n"
+                        + ", one at a time, using menu shortcuts from your SIM, and note every option I find, "
+                        + "including inside Send money, Withdraw and Airtime.\n\n"
+                        + "I only press menu numbers. I stop at the first screen that asks for a number, an amount, "
+                        + "a PIN or a confirmation, and I never open Confirm, Reverse, Loan, Subscribe or PIN-change options.\n\n"
                         + "Your operator's normal USSD rules and charges apply.")
                 .setPositiveButton("Start", (d, w) -> startLearning())
                 .setNegativeButton("Cancel", null)
@@ -299,9 +332,13 @@ public class UssdActivity extends AppCompatActivity {
         learnQueue.clear();
         learnAnyOk = false;
         String mcc = providers.get(providerIndex).mccMnc();
-        learnQueue.add(service);
+        if (UssdNavigationPlanner.isValidUssdCode(service.entryCode)) learnQueue.add(service);
         for (UssdDatabase.ServiceRow s : allServices) {
-            if (s.mccMnc.equals(mcc) && s.id != service.id) learnQueue.add(s);
+            if (s.mccMnc.equals(mcc) && s.id != service.id && UssdNavigationPlanner.isValidUssdCode(s.entryCode)) learnQueue.add(s);
+        }
+        if (learnQueue.isEmpty()) {
+            Toast.makeText(this, "Set a dial code for this service first.", Toast.LENGTH_LONG).show();
+            return;
         }
         discover.setVisibility(View.GONE);
         stop.setVisibility(View.VISIBLE);
@@ -318,7 +355,7 @@ public class UssdActivity extends AppCompatActivity {
         }
         final UssdDatabase.ServiceRow svc = learnQueue.remove(0);
         setBadge("LEARNING");
-        logText.append("\n== ").append(svc.name).append(' ').append(svc.entryCode).append(" ==\n");
+        logText.append("\n== ").append(svc.name).append(' ').append(codeText(svc.entryCode)).append(" ==\n");
         learning.start(svc, subId(), new UssdLearningEngine.Listener() {
             @Override
             public void onProgress(String line, String b) {

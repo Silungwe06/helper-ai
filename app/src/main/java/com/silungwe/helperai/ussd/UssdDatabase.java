@@ -152,6 +152,52 @@ public class UssdDatabase extends SQLiteOpenHelper {
         return out;
     }
 
+    /**
+     * A service created from menus the user opened by hand: the dialled code isn't visible, so it gets a
+     * placeholder code ("?n") until the user sets the real one. Reuses the same placeholder for the same title.
+     */
+    public synchronized long ensureAutoService(String mccMnc, String title) {
+        SQLiteDatabase db = getWritableDatabase();
+        String name = "Seen on phone: " + (title == null || title.trim().isEmpty() ? "menu" : title.trim());
+        Cursor c = db.rawQuery("SELECT s.id FROM services s WHERE s.name = ? AND s.entry_code LIKE '?%'", new String[]{name});
+        try {
+            if (c.moveToFirst()) return c.getLong(0);
+        } finally {
+            c.close();
+        }
+        long opId = -1;
+        Cursor o = db.rawQuery("SELECT id FROM operators WHERE mcc_mnc = ? UNION ALL SELECT id FROM operators", new String[]{mccMnc});
+        try {
+            if (o.moveToFirst()) opId = o.getLong(0);
+        } finally {
+            o.close();
+        }
+        if (opId < 0) return -1;
+        int n = 1;
+        Cursor k = db.rawQuery("SELECT COUNT(*) FROM services WHERE entry_code LIKE '?%'", null);
+        try {
+            if (k.moveToFirst()) n = k.getInt(0) + 1;
+        } finally {
+            k.close();
+        }
+        ContentValues s = new ContentValues();
+        s.put("operator_id", opId);
+        s.put("name", name);
+        s.put("entry_code", "?" + n);
+        s.put("created_at", System.currentTimeMillis());
+        return db.insert("services", null, s);
+    }
+
+    public synchronized boolean setServiceCode(long serviceId, String code) {
+        ContentValues v = new ContentValues();
+        v.put("entry_code", code);
+        try {
+            return getWritableDatabase().update("services", v, "id = ?", new String[]{String.valueOf(serviceId)}) > 0;
+        } catch (RuntimeException e) {
+            return false; // code already used by another service of that operator
+        }
+    }
+
     public boolean addService(String mccMnc, String name, String entryCode) {
         SQLiteDatabase db = getWritableDatabase();
         Cursor c = db.rawQuery("SELECT id FROM operators WHERE mcc_mnc = ?", new String[]{mccMnc});
@@ -202,6 +248,7 @@ public class UssdDatabase extends SQLiteOpenHelper {
     }
 
     private void storeRaw(SQLiteDatabase db, long nodeId, long serviceId, String raw) {
+        if (raw == null || raw.isEmpty()) return;
         ContentValues r = new ContentValues();
         r.put("node_id", nodeId);
         r.put("service_id", serviceId);
@@ -347,12 +394,17 @@ public class UssdDatabase extends SQLiteOpenHelper {
 
     /** Which stored menu does a live screen look like? Null if nothing is similar enough. */
     public synchronized Match findBestNode(UssdMenu live) {
+        return findBestNode(live, 0.6);
+    }
+
+    /** Same, with a custom minimum similarity (0.8 = "this IS that stored menu"). */
+    public synchronized Match findBestNode(UssdMenu live, double minScore) {
         Match best = null;
         for (ServiceRow s : listServices()) {
             for (UssdNodeSnapshot n : loadNodes(s.id)) {
                 if (n.kind != UssdMenu.Kind.MENU) continue;
                 double score = UssdChangeDetector.similarity(n.options, live.options);
-                if (score >= 0.6 && (best == null || score > best.score)) {
+                if (score >= minScore && (best == null || score > best.score)) {
                     best = new Match();
                     best.serviceId = s.id;
                     best.path = n.path;
