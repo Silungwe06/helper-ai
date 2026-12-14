@@ -233,3 +233,25 @@ UNTESTED on a phone. Pure tests only. Next: let the user choose among several ma
 - UI: tap a "Seen on phone" service to set its real dial code (`setServiceCode`). Discover skips services without a valid code.
 - Discover now also OPENS Send/Withdraw/Airtime/Payments menus to read options (stops at first input/PIN/confirmation; types only menu numbers; never opens Confirm/Reverse/Loan/Subscribe/PIN-change). Depth 4, 60 requests.
 - UNTESTED on a phone. Check: dial *115# by hand and walk to Withdraw; open USSD Intelligence > Stored menus and the "Seen on phone" service; reader must be ON.
+
+
+## v0.10.0 – network-vs-SIM fix, ZambiaNetworkDetector, bank recognition  [commits c8eb3f8, b2af22d, 1c0642d; CI run 49389203139 green]
+**Bug fixed (P0):** "Send 200 to 0966733314 on Airtel" asked "which SIM?". Cause: "on Airtel" was stored only as the *recipient* network, so
+`resolveNetworks()` saw two SIMs and asked. Now recipient network and source SIM are separate: `TransactionIntent.recipientNetworkLoose` makes a loosely named
+network ("on X", bare X) a SOFT SIM hint; explicit wording ("using/from/via/with/through/my X", "X SIM/line") sets `senderNetwork`. `SimSelector` picks the SIM
+(soft hint, or the only SIM whose provider is implemented) and the manager announces "I'll use your Airtel SIM." It still asks when genuinely ambiguous.
+**Corrections:** `TransactionUpdates` + `MobileMoneyManager.applyUpdates()` ("actually make it 300", "use my Zamtel SIM", "they're on MTN") update the open
+transaction (collecting stages only; never once USSD runs). Choice stages ignore bare "no, 2".
+**P1:** `NumberPrefixTable` (configurable, per-row source, `applyOverrides` text format `prefix,NETWORK,CONFIDENCE,source`) + `ZambiaNetworkDetector`
+(normalize, detect, resolve: explicit user > verified number > prefix > unknown; `Result.toJson()`). `PhoneNumbers.prefixHint` delegates to it.
+Prefix facts: ZICTA/ITU 95/75 Zamtel, 96/76 MTN, 97/77 Airtel, 98 Beeline (HIGH). 55/56/57 are only REPORTED (MEDIUM). NOTE 096 is MTN's range, so the
+user's example 0966733314 "on Airtel" is a portability case; the explicit network wins (tested).
+**P2 (partial):** `BankDirectory` (aliases, learnAlias), `BankTransferParser`, `BankTransferIntent`, `BankMenuMatcher` (option number always read from the live
+screen; missing/ambiguous => null => stop), `TransactionRouter` (reference routes; `liveDriverBuilt` false for bank/e-wallet). Airtel provider now passes the
+"Mobile Account" screen on Other Networks. Manager has bank stages (AWAIT_BANK_NAME/ACCOUNT/AMOUNT) with slot filling and "use Absa instead of Zanaco".
+**Honest limit:** when bank, account and amount are collected the assistant says it cannot run bank transfers through Airtel USSD yet and sends NOTHING.
+**NOT done:** live bank/e-wallet USSD driver; P3 extension of the existing ussd/ learning DB (UssdDatabase, UssdLearningEngine, UssdChangeDetector already exist
+from v0.8-0.9: review before adding tables); P4 fictional simulation mode; "read summary aloud/interrupt" UX items; tests #16-#18 only partly covered.
+**Decisions to confirm:** "using MTN" (no SIM word) = source service. "pin" as slang for kwacha stays BLOCKED by the PIN guard (`looksLikePin`); not weakened.
+The PIN-guard amount exemption now also covers AWAIT_BANK_AMOUNT (same as AWAIT_AMOUNT). Bank list item 12 ("Atlas Mara / Bank of Zambia?") deliberately omitted.
+**Never run on the phone.** Repo contains `app/helper-ai-stable.keystore` (signing key committed): consider moving it to a GitHub secret.
