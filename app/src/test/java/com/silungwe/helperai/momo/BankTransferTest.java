@@ -121,9 +121,9 @@ public class BankTransferTest {
     @Test
     public void aliasesCanBeLearnedAtRuntime() {
         BankDirectory d = BankDirectory.defaults();
-        assertNull(d.resolve("zanaco xpress"));
-        assertTrue(d.learnAlias("zanaco xpress", "ZANACO"));
-        assertEquals("ZANACO", d.resolve("send 10 to zanaco xpress").id);
+        assertNull(d.resolve("send 10 to znc bank"));
+        assertTrue(d.learnAlias("znc bank", "ZANACO"));
+        assertEquals("ZANACO", d.resolve("send 10 to znc bank").id);
         assertFalse(d.learnAlias("whatever", "NO_SUCH_BANK"));
     }
 
