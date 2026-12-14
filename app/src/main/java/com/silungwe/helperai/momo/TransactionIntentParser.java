@@ -124,12 +124,20 @@ public final class TransactionIntentParser {
 
         // 3. Network mentions.
         Matcher nm = NETWORK.matcher(text);
+        boolean loose = false;
         while (nm.find()) {
             String pre = nm.group(1);
             MobileNetwork net = MobileNetwork.fromText(nm.group(2));
-            if (pre != null && SENDER_PREFIX.contains(pre)) t.senderNetwork = net;
-            else t.recipientNetwork = net;
+            boolean simWord = text.substring(nm.end()).matches("^\\s*(sim|sim card|simcard|line)\\b.*");
+            if ((pre != null && SENDER_PREFIX.contains(pre)) || simWord) {
+                t.senderNetwork = net;
+            } else {
+                t.recipientNetwork = net;
+                loose = (pre == null || pre.equals("on"));
+            }
         }
+        // "send 200 to 0966733314 on Airtel": Airtel is the recipient network AND a soft hint for the SIM.
+        t.recipientNetworkLoose = loose && !t.senderNetwork.isKnown();
 
         // 4. Recipient name.
         if (t.recipientNumber == null) {

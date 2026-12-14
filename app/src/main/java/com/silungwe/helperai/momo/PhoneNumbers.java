@@ -28,12 +28,8 @@ public final class PhoneNumbers {
      * ranges make it unreliable, so callers must confirm with the user before relying on it.
      */
     public static MobileNetwork prefixHint(String normalized) {
-        if (normalized == null || normalized.length() < 3) return MobileNetwork.UNKNOWN;
-        String p = normalized.substring(0, 3);
-        if (p.equals("097") || p.equals("077")) return MobileNetwork.AIRTEL;
-        if (p.equals("096") || p.equals("076")) return MobileNetwork.MTN;
-        if (p.equals("095") || p.equals("075")) return MobileNetwork.ZAMTEL;
-        return MobileNetwork.UNKNOWN;
+        ZambiaNetworkDetector.Result r = ZambiaNetworkDetector.defaultInstance().detect(normalized);
+        return r.confidence == NumberPrefixTable.Confidence.NONE ? MobileNetwork.UNKNOWN : r.predictedNetwork;
     }
 
     public static boolean sameNumber(String a, String b) {

@@ -72,6 +72,8 @@ public final class MobileMoneyManager {
     private String number;
     private BigDecimal amount;
     private MobileNetwork recipientNetwork = MobileNetwork.UNKNOWN;
+    /** Network named loosely ("... on Airtel"): a soft hint for which SIM to pay from, never a requirement. */
+    private MobileNetwork senderSoft = MobileNetwork.UNKNOWN;
     private MobileNetwork recipientHint = MobileNetwork.UNKNOWN;
     private boolean hintAsked;
     private MobileNetwork senderPref = MobileNetwork.UNKNOWN;
@@ -170,6 +172,8 @@ public final class MobileMoneyManager {
                 Toast.makeText(app, "Money request cancelled.", Toast.LENGTH_SHORT).show();
                 return null;
             }
+            AssistantResponse upd = applyUpdates(raw);
+            if (upd != null) { misses = 0; return upd; }
             AssistantResponse r = handleAnswer(raw);
             if (r != null) { misses = 0; return r; }
             if (isCollecting()) {
@@ -250,8 +254,53 @@ public final class MobileMoneyManager {
         amount = ti.amount;
         recipientNetwork = ti.recipientNetwork;
         senderPref = ti.senderNetwork;
+        senderSoft = ti.recipientNetworkLoose ? ti.recipientNetwork : MobileNetwork.UNKNOWN;
         state.reset();
         state.transition(State.IDENTIFYING_RECIPIENT);
+        return advance();
+    }
+
+    /** Stages where the transaction is still being collected and a correction can safely change it. */
+    private boolean canUpdateContext() {
+        return stage == Stage.AWAIT_RECIPIENT || stage == Stage.AWAIT_CONTACT_CHOICE
+                || stage == Stage.AWAIT_NUMBER_CHOICE || stage == Stage.AWAIT_SENDER_SIM
+                || stage == Stage.AWAIT_RECIPIENT_NETWORK || stage == Stage.AWAIT_AMOUNT;
+    }
+
+    /**
+     * Mid-conversation corrections ("actually make it 300", "use my Airtel SIM", "they're on MTN")
+     * update the transaction in progress instead of starting a new one or repeating a question.
+     * Nothing here runs once USSD has started.
+     */
+    private AssistantResponse applyUpdates(String raw) {
+        if (!canUpdateContext()) return null;
+        TransactionUpdates.Update u = TransactionUpdates.parse(raw);
+        if (!u.any()) return null;
+        // While a network question is pending, plain network answers belong to handleAnswer().
+        boolean netQuestion = stage == Stage.AWAIT_SENDER_SIM || stage == Stage.AWAIT_RECIPIENT_NETWORK;
+        StringBuilder said = new StringBuilder();
+        // While the user is choosing between contacts or numbers, a bare "no, 2" is a choice, not an amount.
+        boolean choiceStage = stage == Stage.AWAIT_CONTACT_CHOICE || stage == Stage.AWAIT_NUMBER_CHOICE;
+        if (choiceStage && u.newAmount != null
+                && !raw.toLowerCase(Locale.ROOT).matches(".*(make it|change|set |update|kwacha|zmw|\\bk ?\\d).*")) {
+            u.newAmount = null;
+        }
+        if (u.newAmount != null) {
+            amount = u.newAmount;
+            said.append("Okay, the amount is now K").append(amount.stripTrailingZeros().toPlainString()).append(". ");
+        }
+        if (!netQuestion && u.newRecipientNetwork.isKnown()) {
+            recipientNetwork = u.newRecipientNetwork;
+            said.append("Noted, the recipient is on ").append(recipientNetwork.shortName).append(". ");
+        }
+        if (!netQuestion && u.newSender.isKnown()) {
+            senderPref = u.newSender;
+            sim = null;
+            provider = null; // pick the SIM again with the new choice
+            said.append("Okay, switching to your ").append(senderPref.shortName).append(" SIM. ");
+        }
+        if (said.length() == 0) return null;
+        carry = said.toString();
         return advance();
     }
 
@@ -259,7 +308,7 @@ public final class MobileMoneyManager {
         misses = 0;
         spokenName = null; contactName = null; number = null; amount = null;
         recipientNetwork = MobileNetwork.UNKNOWN; recipientHint = MobileNetwork.UNKNOWN; hintAsked = false;
-        senderPref = MobileNetwork.UNKNOWN; sim = null; provider = null; flow = null;
+        senderPref = MobileNetwork.UNKNOWN; senderSoft = MobileNetwork.UNKNOWN; sim = null; provider = null; flow = null;
         choices = new ArrayList<ContactResolver.Candidate>(); carry = ""; verifyWaits = 0;
         stage = Stage.NONE;
         balanceMode = false;
@@ -637,14 +686,31 @@ public final class MobileMoneyManager {
             } else if (known.size() == 1 || senderPref.isKnown()) {
                 sim = known.get(0);
                 provider = providers.get(sim.network);
+                if (sims.size() > 1) carry = carry + "I'll use your " + sim.network.shortName + " SIM. ";
             } else {
-                stage = Stage.AWAIT_SENDER_SIM;
-                StringBuilder sb = new StringBuilder("You have more than one mobile money SIM: ");
-                for (int i = 0; i < known.size(); i++) {
-                    if (i > 0) sb.append(" and ");
-                    sb.append(known.get(i).network.shortName);
+                // Several mobile money SIMs and no explicit choice. A loosely named network ("... on Airtel")
+                // or a single usable SIM settles it, so the user is only asked when it is genuinely open.
+                List<MobileNetwork> nets = new ArrayList<MobileNetwork>();
+                java.util.Set<MobileNetwork> usable = new java.util.HashSet<MobileNetwork>();
+                for (NetworkDetectionManager.SimInfo s : known) {
+                    nets.add(s.network);
+                    MobileMoneyProvider p = providers.get(s.network);
+                    if (p != null && p.isImplemented()) usable.add(s.network);
                 }
-                return say(sb.append(". Which should I use?").toString());
+                int pick = SimSelector.pickAmongSeveral(nets, senderSoft, usable);
+                if (pick >= 0) {
+                    sim = known.get(pick);
+                    provider = providers.get(sim.network);
+                    carry = carry + "I'll use your " + sim.network.shortName + " SIM. ";
+                } else {
+                    stage = Stage.AWAIT_SENDER_SIM;
+                    StringBuilder sb = new StringBuilder("You have more than one mobile money SIM: ");
+                    for (int i = 0; i < known.size(); i++) {
+                        if (i > 0) sb.append(" and ");
+                        sb.append(known.get(i).network.shortName);
+                    }
+                    return say(sb.append(". Which should I use?").toString());
+                }
             }
             if (provider == null || !provider.isImplemented()) {
                 String who = provider == null ? "That network" : provider.network().serviceName;

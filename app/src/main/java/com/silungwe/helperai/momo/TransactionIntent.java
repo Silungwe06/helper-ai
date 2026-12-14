@@ -16,4 +16,9 @@ public final class TransactionIntent {
     public MobileNetwork recipientNetwork = MobileNetwork.UNKNOWN;
     /** Network the user wants to pay FROM, if the user said so ("using Airtel"). */
     public MobileNetwork senderNetwork = MobileNetwork.UNKNOWN;
+    /**
+     * True when the network was named loosely ("... on Airtel") with no separate source SIM. The
+     * recipient network is Airtel, and the same word is a SOFT hint for which SIM to pay from.
+     */
+    public boolean recipientNetworkLoose;
 }
