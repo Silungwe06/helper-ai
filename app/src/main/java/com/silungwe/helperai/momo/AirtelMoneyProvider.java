@@ -46,6 +46,14 @@ public final class AirtelMoneyProvider implements MobileMoneyProvider {
             case NETWORK_PICK: {
                 String key = ctx.recipientNetwork.shortName.toLowerCase(Locale.ROOT);
                 UssdScreen.Option o = s.find(key);
+                if (o == null && !ctx.mobileAccountPicked) {
+                    // Other Networks -> Mobile Account -> (list of operators). Read it, don't assume it.
+                    UssdScreen.Option acct = s.find("mobile", "account");
+                    if (acct != null) {
+                        ctx.mobileAccountPicked = true;
+                        return UssdAction.send(String.valueOf(acct.number), UssdAction.Step.MENU);
+                    }
+                }
                 if (o == null) return unexpected("the other-networks menu didn't list " + ctx.recipientNetwork.shortName, s);
                 ctx.phase = FlowContext.Phase.RECIPIENT_ENTRY;
                 return UssdAction.send(String.valueOf(o.number), UssdAction.Step.MENU);

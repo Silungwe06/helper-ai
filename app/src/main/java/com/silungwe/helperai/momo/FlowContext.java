@@ -16,6 +16,8 @@ public final class FlowContext {
     public String agentCode;
     public String agentName;
     public boolean numberTyped;
+    /** Other Networks route: the intermediate "Mobile Account" screen has been passed. */
+    public boolean mobileAccountPicked;
     public boolean amountTyped;
 
     public FlowContext(String recipientNumber, BigDecimal amount, MobileNetwork recipientNetwork) {
