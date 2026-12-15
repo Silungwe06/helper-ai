@@ -32,6 +32,14 @@ public interface MobileMoneyProvider {
         return UssdAction.fail("Cash out at an agent isn't built for this network yet.");
     }
 
+    /** True when this module can walk a bank transfer up to the PIN prompt. */
+    default boolean supportsBank() { return false; }
+
+    /** Next action for a bank transfer. The final summary is checked by the manager; the PIN is the user's. */
+    default UssdAction decideBank(FlowContext ctx, UssdScreen screen) {
+        return UssdAction.fail("Bank transfers aren't built for this network yet.");
+    }
+
     /** Decides the next action for {@code screen}, advancing {@code ctx}. Never sees the PIN. */
     UssdAction decide(FlowContext ctx, UssdScreen screen);
 }

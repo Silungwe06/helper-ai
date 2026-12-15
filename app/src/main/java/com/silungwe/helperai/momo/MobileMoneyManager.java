@@ -42,7 +42,7 @@ public final class MobileMoneyManager {
         NONE, AWAIT_RECIPIENT, AWAIT_CONTACT_PERMISSION, AWAIT_CONTACT_CHOICE, AWAIT_NUMBER_CHOICE,
         AWAIT_PHONE_PERMISSION, AWAIT_SENDER_SIM, AWAIT_RECIPIENT_NETWORK, AWAIT_AMOUNT,
         AWAIT_ACCESSIBILITY, USSD_RUNNING, AWAIT_FINAL, AWAIT_BALANCE, AWAIT_AGENT,
-        AWAIT_BANK_NAME, AWAIT_BANK_ACCOUNT, AWAIT_BANK_AMOUNT
+        AWAIT_BANK_NAME, AWAIT_BANK_ACCOUNT, AWAIT_BANK_AMOUNT, AWAIT_BANK_CONFIRM
     }
 
     private static final long FIRST_SCREEN_TIMEOUT_MS = 45000;
@@ -91,6 +91,8 @@ public final class MobileMoneyManager {
     private boolean balanceMode;
     /** True while an agent cash-out is running. */
     private boolean withdrawMode;
+    /** A live bank transfer (as opposed to still collecting its details). */
+    private boolean bankMode;
     private String agentCode;
     /** Contacts found for the name being resolved (kept so a chosen person's other numbers can be offered). */
     private List<ContactResolver.Candidate> lastFound = new ArrayList<ContactResolver.Candidate>();
@@ -271,7 +273,8 @@ public final class MobileMoneyManager {
     // ------------------------------------------------------------------ bank transfers (slot filling)
 
     private boolean isBankStage() {
-        return stage == Stage.AWAIT_BANK_NAME || stage == Stage.AWAIT_BANK_ACCOUNT || stage == Stage.AWAIT_BANK_AMOUNT;
+        return stage == Stage.AWAIT_BANK_NAME || stage == Stage.AWAIT_BANK_ACCOUNT || stage == Stage.AWAIT_BANK_AMOUNT
+                || stage == Stage.AWAIT_BANK_CONFIRM;
     }
 
     private AssistantResponse startBank(BankTransferIntent b) {
@@ -304,6 +307,10 @@ public final class MobileMoneyManager {
                 TransactionRouter.Destination.BANK, MobileNetwork.UNKNOWN);
         String summary = "I've got " + b.bank.displayName + ", account " + b.accountNumber + ", and K"
                 + b.amount.stripTrailingZeros().toPlainString() + ". ";
+        if (route.liveDriverBuilt) {
+            stage = Stage.AWAIT_BANK_CONFIRM;
+            return say(summary + "I'll send it from your Airtel Money. Shall I continue?");
+        }
         String text = route.liveDriverBuilt
                 ? summary + "Let's proceed."
                 : summary + "I can't run bank transfers through the Airtel menu yet, so I have not sent anything. "
@@ -312,6 +319,97 @@ public final class MobileMoneyManager {
         resetTxn();
         lastEndedMs = System.currentTimeMillis();
         return say(text);
+    }
+
+    // ------------------------------------------------------------------ bank transfer: live run
+
+    /** The user said yes. Dial Airtel Money and walk to the summary screen; the PIN stays theirs. */
+    private AssistantResponse startBankRun() {
+        BankTransferIntent b = bankIntent;
+        if (b == null || !b.missingFields().isEmpty()) return null;
+        bankMode = true;
+        senderPref = MobileNetwork.AIRTEL;      // bank transfers are only built for Airtel Money
+        senderSoft = MobileNetwork.UNKNOWN;
+        recipientNetwork = MobileNetwork.UNKNOWN;
+        sim = null;
+        provider = null;
+        flow = null;
+        state.reset();
+        if (!state.transition(State.IDENTIFYING_RECIPIENT)) return internalError();
+        return advanceBankRun();
+    }
+
+    private AssistantResponse advanceBankRun() {
+        if (bankIntent == null) return null;
+        if (!advanceTo(State.RESOLVING_NETWORK)) return internalError();
+        AssistantResponse n = resolveNetworks();
+        if (n != null) return n;
+        if (provider == null || !provider.supportsBank()) {
+            String msg = "Bank transfers aren't built for that SIM yet. Nothing was sent.";
+            end(State.FAILED, msg, true, false);
+            return AssistantResponse.error(msg);
+        }
+        if (!advanceTo(State.REQUESTING_AMOUNT)) return internalError();
+        return startBankUssd();
+    }
+
+    private AssistantResponse startBankUssd() {
+        if (!UssdAutomationService.isEnabled(app)) return accessibilityPrompt();
+        Intent call = buildCallIntent();
+        if (call == null) {
+            String msg = "I couldn't tell which SIM to dial on. Set the " + provider.network().shortName
+                    + " SIM as your default for calls and try again.";
+            end(State.FAILED, msg, true, false);
+            return AssistantResponse.error(msg);
+        }
+        if (!advanceTo(State.STARTING_USSD)) return internalError();
+        BankTransferIntent b = bankIntent;
+        flow = new FlowContext(b.accountNumber, b.amount, MobileNetwork.UNKNOWN);
+        flow.bank = b.bank;
+        flow.bankDirectory = banks;
+        verifyWaits = 0;
+        session.begin();
+        session.startTimer(FIRST_SCREEN_TIMEOUT_MS, ussdTimeout);
+        stage = Stage.USSD_RUNNING;
+        String tail = b.accountNumber.length() > 4 ? b.accountNumber.substring(b.accountNumber.length() - 4) : b.accountNumber;
+        String text = carry + "Preparing your " + provider.network().serviceName + " transfer of "
+                + TransactionConfirmationManager.spokenKwacha(b.amount) + " to " + b.bank.displayName
+                + " account ending " + tail + ".";
+        carry = "";
+        return AssistantResponse.launch(text, call);
+    }
+
+    /** Airtel's summary is on screen: bank, account, amount and holder must match before the PIN stage. */
+    private UssdAction verifyBankNow(UssdScreen s) {
+        BankTransferIntent b = bankIntent;
+        if (b == null) return failAction("I lost track of the bank transfer details, so I stopped.");
+        if (s.kind == UssdScreen.Kind.INFO && !s.hasInput
+                && UssdScreenParser.extractAmounts(s.text).isEmpty() && verifyWaits < 2) {
+            verifyWaits++;
+            return UssdAction.waitForScreen();
+        }
+        if (!moveTo(State.VERIFYING_RECIPIENT)) {
+            return failAction("Internal state error: " + state.lastError());
+        }
+        BankSummaryVerifier.Outcome o = BankSummaryVerifier.verify(banks, b.bank, b.accountNumber, b.amount, s.text);
+        if (!o.ok()) {
+            String why = BankSummaryVerifier.explain(o, b.bank, b.accountNumber, b.amount);
+            end(State.CANCELLED, "I cancelled the bank transfer. " + why + " Nothing was sent.", true, false);
+            return UssdAction.fail(why);
+        }
+        state.markRecipientVerified();
+        state.markAmountVerified();
+        if (!state.transition(State.AWAITING_USER_PIN)) {
+            return failAction("Safety check refused the PIN stage: " + state.lastError());
+        }
+        session.cancelTimer();
+        session.startTimer(PIN_STAGE_TIMEOUT_MS, finalTimeout);
+        stage = Stage.AWAIT_FINAL;
+        String card = BankSummaryVerifier.card(o, b.bank.displayName, b.amount);
+        String spoken = BankSummaryVerifier.spoken(o, b.bank.displayName, b.amount);
+        Toast.makeText(app, card, Toast.LENGTH_LONG).show();
+        post(AssistantResponse.reply(card).withSpoken(spoken));
+        return UssdAction.halt();
     }
 
     /** "Change the amount to K150", "Actually use Absa instead of Zanaco": update, don't restart. */
@@ -386,6 +484,7 @@ public final class MobileMoneyManager {
         choices = new ArrayList<ContactResolver.Candidate>(); carry = ""; verifyWaits = 0;
         stage = Stage.NONE;
         bankIntent = null;
+        bankMode = false;
         balanceMode = false;
         withdrawMode = false;
         agentCode = null;
@@ -494,6 +593,15 @@ public final class MobileMoneyManager {
                 number = n; spokenName = null; contactName = null;
                 return advance();
             }
+            case AWAIT_BANK_CONFIRM: {
+                if (bankIntent == null) return null;
+                if (TransactionIntentParser.isYes(raw)) return startBankRun();
+                if (TransactionIntentParser.isNo(raw)) {
+                    end(State.CANCELLED, null, false, false);
+                    return AssistantResponse.reply("Okay, I've cancelled it. Nothing was sent.");
+                }
+                return null;
+            }
             case AWAIT_BANK_NAME: {
                 BankDirectory.Bank bk = banks.resolve(raw);
                 if (bk == null || bankIntent == null) return null;
@@ -548,6 +656,7 @@ public final class MobileMoneyManager {
             case AWAIT_NUMBER_CHOICE: return "Which number? Say first, second, or the last digits.";
             case AWAIT_BANK_NAME: return "Which bank should I send it to? For example Zanaco, Absa or Stanbic.";
             case AWAIT_BANK_ACCOUNT: return "What's the account number? Say or type the digits.";
+            case AWAIT_BANK_CONFIRM: return "Shall I continue with the bank transfer? Say yes or no, or say cancel.";
             case AWAIT_BANK_AMOUNT: return "How much should I send? For example, one hundred kwacha.";
             case AWAIT_SENDER_SIM: return "Which service should I use: Airtel, MTN or Zamtel?";
             case AWAIT_RECIPIENT_NETWORK: return recipientHint.isKnown()
@@ -592,6 +701,7 @@ public final class MobileMoneyManager {
     private AssistantResponse advance() {
         if (balanceMode) return advanceBalance();
         if (withdrawMode) return advanceWithdraw();
+        if (bankMode) return advanceBankRun();
         // IDENTIFYING_RECIPIENT
         if (number == null) {
             if (spokenName == null) {
@@ -816,7 +926,7 @@ public final class MobileMoneyManager {
             }
         }
 
-        if (!balanceMode && !withdrawMode && provider.needsRecipientNetwork() && !recipientNetwork.isKnown()) {
+        if (!balanceMode && !withdrawMode && !bankMode && provider.needsRecipientNetwork() && !recipientNetwork.isKnown()) {
             if (!hintAsked) {
                 recipientHint = PhoneNumbers.prefixHint(number);
                 hintAsked = true;
@@ -1077,7 +1187,7 @@ public final class MobileMoneyManager {
             return failAction("Internal state error: " + state.lastError());
         }
 
-        UssdAction a = provider.decide(flow, s);
+        UssdAction a = bankMode ? provider.decideBank(flow, s) : provider.decide(flow, s);
         switch (a.type) {
             case SEND_TEXT:
                 if (a.step == UssdAction.Step.RECIPIENT && !moveTo(State.ENTERING_RECIPIENT)) {
@@ -1100,6 +1210,7 @@ public final class MobileMoneyManager {
     }
 
     private UssdAction verifyNow(UssdScreen s) {
+        if (bankMode) return verifyBankNow(s);
         // Interim "please wait" style screens: give the provider a moment instead of cancelling.
         if (s.kind == UssdScreen.Kind.INFO && !s.hasInput
                 && UssdScreenParser.extractAmounts(s.text).isEmpty()
@@ -1169,6 +1280,8 @@ public final class MobileMoneyManager {
         String who = provider.network().shortName;
         session.end();
         stage = Stage.NONE;
+        bankMode = false;
+        bankIntent = null;
         return AssistantResponse.reply("Okay. I can't see the final result myself, so check the confirmation "
                 + "SMS from " + who + " for your receipt.");
     }
@@ -1180,6 +1293,7 @@ public final class MobileMoneyManager {
         session.end();
         stage = Stage.NONE;
         bankIntent = null;
+        bankMode = false;
         balanceMode = false;
         withdrawMode = false;
         if (cancelDialog) UssdAutomationService.requestCancel();

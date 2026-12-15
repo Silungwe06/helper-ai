@@ -44,7 +44,7 @@ public final class TransactionRouter {
                 return new Route(true, "Reference path; bank list and numbers must be read live (n = next page).",
                         Arrays.asList("Send Money", "Banks", "Transfer to Bank", "<bank from live list>",
                                 "Account number", "Amount", "Transaction summary", "PIN (user types it)"),
-                        false);
+                        true);
             case EWALLET:
                 return new Route(true, "Reference path; the PSB list must be read live and the rest of the flow is unobserved.",
                         Arrays.asList("Send Money", "Banks", "E-Wallets", "<PSB from live list>", "Account number"),

@@ -36,10 +36,10 @@ public class TransactionRouterTest {
     }
 
     @Test
-    public void bankRouteIsReferenceOnlyAndHasNoLiveDriverYet() {
+    public void bankRouteHasALiveDriverButIsStillReferenceData() {
         TransactionRouter.Route x = r(MobileNetwork.AIRTEL, TransactionRouter.Destination.BANK, MobileNetwork.UNKNOWN);
         assertTrue(x.supported);
-        assertFalse(x.liveDriverBuilt);
+        assertTrue(x.liveDriverBuilt);
         assertFalse(x.verifiedLive);
         assertEquals("Banks", x.steps.get(1));
         assertEquals("Transfer to Bank", x.steps.get(2));

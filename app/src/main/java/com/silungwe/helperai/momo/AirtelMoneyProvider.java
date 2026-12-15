@@ -28,6 +28,9 @@ public final class AirtelMoneyProvider implements MobileMoneyProvider {
             return UssdAction.fail("Airtel replied with a problem: " + shorten(s.text));
         }
 
+        // A transient screen such as "Airtel Message Redirecting..." has nothing to read or press: wait for the real one.
+        if (ctx.phase != FlowContext.Phase.VERIFY && isInterim(s)) return UssdAction.waitForScreen();
+
         switch (ctx.phase) {
             case START: {
                 UssdScreen.Option o = s.find("send money");
@@ -85,6 +88,87 @@ public final class AirtelMoneyProvider implements MobileMoneyProvider {
     /** A "please wait" style screen: no menu, no input, nothing to read. Wait for the real one. */
     private static boolean isInterim(UssdScreen s) {
         return s.kind == UssdScreen.Kind.INFO && s.options.isEmpty() && !s.hasInput;
+    }
+
+
+    // ------------------------------------------------------------------ bank transfer
+    // Reference path (NOT guaranteed current): Send Money -> Banks -> Transfer to Bank -> <bank from the live list,
+    // "n" = next page> -> Enter Account Number -> Enter Amount -> summary -> PIN. Every option is matched by LABEL
+    // on the live screen; the bank's option number is never assumed.
+
+    @Override public boolean supportsBank() { return true; }
+
+    @Override
+    public UssdAction decideBank(FlowContext ctx, UssdScreen s) {
+        if (s.kind == UssdScreen.Kind.PIN_PROMPT && ctx.phase != FlowContext.Phase.VERIFY) {
+            return UssdAction.fail("Airtel asked for a PIN earlier than expected, so I stopped. "
+                    + "Do not enter your PIN on that screen.");
+        }
+        if (s.kind == UssdScreen.Kind.ERROR) {
+            return UssdAction.fail("Airtel replied with a problem: " + shorten(s.text));
+        }
+        if (ctx.phase != FlowContext.Phase.VERIFY && isInterim(s)) return UssdAction.waitForScreen();
+        String lower = s.text.toLowerCase(Locale.ROOT);
+
+        switch (ctx.phase) {
+            case START: {
+                UssdScreen.Option o = s.find("send money");
+                if (o == null) o = s.find("send");
+                if (o == null) return unexpected("the Airtel main menu didn't show Send Money", s);
+                ctx.phase = FlowContext.Phase.B_BANKS;
+                return UssdAction.send(String.valueOf(o.number), UssdAction.Step.MENU);
+            }
+            case B_BANKS: {
+                UssdScreen.Option o = s.find("banks");
+                if (o == null) o = s.find("bank");
+                if (o == null) return unexpected("the Send Money menu didn't show Banks", s);
+                ctx.phase = FlowContext.Phase.B_TRANSFER;
+                return UssdAction.send(String.valueOf(o.number), UssdAction.Step.MENU);
+            }
+            case B_TRANSFER: {
+                UssdScreen.Option o = s.find("transfer", "bank");
+                if (o == null) return unexpected("the Banks menu didn't show Transfer to Bank", s);
+                ctx.phase = FlowContext.Phase.B_PICK;
+                return UssdAction.send(String.valueOf(o.number), UssdAction.Step.MENU);
+            }
+            case B_PICK: {
+                if (ctx.bank == null || ctx.bankDirectory == null) {
+                    return UssdAction.fail("I lost track of which bank you wanted, so I stopped. Nothing was sent.");
+                }
+                UssdScreen.Option o = BankMenuMatcher.findOption(s, ctx.bank, ctx.bankDirectory);
+                if (o != null) {
+                    ctx.phase = FlowContext.Phase.B_ACCOUNT;
+                    return UssdAction.send(String.valueOf(o.number), UssdAction.Step.MENU);
+                }
+                if (s.options.isEmpty()) return unexpected("expected the list of banks", s);
+                if (BankMenuMatcher.hasNextPage(s) && ctx.bankPages < 4) {
+                    ctx.bankPages++;
+                    return UssdAction.send("n", UssdAction.Step.MENU);
+                }
+                return UssdAction.fail(ctx.bank.displayName + " isn't on Airtel's bank list, so I stopped. "
+                        + "Nothing was sent.");
+            }
+            case B_ACCOUNT: {
+                if (!s.hasInput || !s.options.isEmpty() || !lower.contains("account")) {
+                    return unexpected("expected the account number prompt", s);
+                }
+                if (ctx.numberTyped) return UssdAction.fail("The account number prompt appeared twice. I did not retype it.");
+                ctx.numberTyped = true;
+                ctx.phase = FlowContext.Phase.B_AMOUNT;
+                return UssdAction.send(ctx.recipientNumber, UssdAction.Step.RECIPIENT);
+            }
+            case B_AMOUNT: {
+                if (!s.hasInput || !lower.contains("amount")) return unexpected("expected the amount prompt", s);
+                if (ctx.amountTyped) return UssdAction.fail("The amount prompt appeared twice. I did not retype it.");
+                ctx.amountTyped = true;
+                ctx.phase = FlowContext.Phase.VERIFY;
+                return UssdAction.send(ctx.amount.stripTrailingZeros().toPlainString(), UssdAction.Step.AMOUNT);
+            }
+            case VERIFY:
+                return UssdAction.verify();
+            default:
+                return UssdAction.fail("Unknown flow state.");
+        }
     }
 
     // ------------------------------------------------------------------ cash out at an Airtel agent
