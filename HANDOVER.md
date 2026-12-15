@@ -255,3 +255,18 @@ from v0.8-0.9: review before adding tables); P4 fictional simulation mode; "read
 **Decisions to confirm:** "using MTN" (no SIM word) = source service. "pin" as slang for kwacha stays BLOCKED by the PIN guard (`looksLikePin`); not weakened.
 The PIN-guard amount exemption now also covers AWAIT_BANK_AMOUNT (same as AWAIT_AMOUNT). Bank list item 12 ("Atlas Mara / Bank of Zambia?") deliberately omitted.
 **Never run on the phone.** Repo contains `app/helper-ai-stable.keystore` (signing key committed): consider moving it to a GitHub secret.
+
+
+## v0.10.1 – live Airtel bank transfer + "Redirecting..." fix  [commit 1877092 + version bump]
+**Bug 1 (from a phone screenshot):** Airtel to MTN aborted with "the other-networks menu didn't list MTN. Screen said: Airtel Message Redirecting...".
+`AirtelMoneyProvider.decide()` (send money) was the only flow that did not wait on transient screens; balance and cash-out already did. Now any
+no-menu/no-input INFO screen is waited out in every phase except VERIFY. Regression tests in `BankFlowTest`.
+**Bank transfer driver (was refused with "I can't run bank transfers yet"):** `AirtelMoneyProvider.decideBank` walks Send Money -> Banks -> Transfer to Bank ->
+bank (matched by LABEL on the live list; "n" = next page, max 4 pages; stops if the bank is not listed) -> account -> amount -> summary.
+`BankSummaryVerifier` then requires bank, account number and amount to match and the account HOLDER NAME to be present; the fee is read when shown (missing fee is
+reported, not invented). Only then does the manager enter AWAITING_USER_PIN and HALT; the user types the PIN. Before dialling, the assistant asks "Shall I continue?"
+(`AWAIT_BANK_CONFIRM`; "make it 100" / "use Absa instead" still update the slots there). Result screens are read aloud as "Airtel Money says: ..."; success is never
+claimed by the assistant itself.
+**Unverified on a real phone:** the bank flow is built from the reference observations in the spec (labels "Banks", "Transfer to Bank", summary layout). If a label differs the
+run stops with "Unexpected Airtel screen ..." and sends nothing: please send the screen text/screenshot and adjust `decideBank`.
+**Still not done:** e-wallet driver (reference path in `TransactionRouter`, `liveDriverBuilt` false); P3 learning-DB extension; P4 simulation mode.
